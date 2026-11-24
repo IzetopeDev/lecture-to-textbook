@@ -1,5 +1,4 @@
 import time
-import urllib.error
 from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
@@ -23,11 +22,7 @@ def _fallback_to_cpu(
         torch.cuda.empty_cache()
     if model is not None:
         model.to("cpu")
-    try:
-        return action()
-    except Exception:
-        DLOG.exception(f"Failed while {context} on CPU fallback!")
-        raise
+    return action()
 
 
 def _load_whisper(
@@ -46,25 +41,14 @@ def _load_whisper(
 
     try:
         model = whisper.load_model(model_name, device=device)
-    except urllib.error.URLError as e:
-        DLOG.error(f"Network error while downloading Whisper model '{model_name}': {e}")
-        raise
-    except FileNotFoundError as e:
-        DLOG.error(f"Model checkpoint file not found for '{model_name}': {e}")
-        raise
-    except (RuntimeError, torch.cuda.OutOfMemoryError) as e:
-        if device == "cuda":
-            device = "cpu"
-            model = _fallback_to_cpu(
-                lambda: whisper.load_model(model_name, device="cpu"),
-                context=f"loading model '{model_name}'",
-            )
-        else:
-            DLOG.error(f"Runtime error while loading Whisper model '{model_name}': {e}")
+    except (RuntimeError, torch.cuda.OutOfMemoryError):
+        if device != "cuda":
             raise
-    except Exception:
-        DLOG.exception(f"Unexpected error loading Whisper model '{model_name}'!")
-        raise
+        device = "cpu"
+        model = _fallback_to_cpu(
+            lambda: whisper.load_model(model_name, device="cpu"),
+            context=f"loading model '{model_name}'",
+        )
 
     elapsed = time.perf_counter() - startTime
     DLOG.info(f"Model loaded in {elapsed:.2f}s on {device}")
@@ -87,7 +71,6 @@ def transcribe(
     #)
 
     if not path_audio_file.is_file():
-        DLOG.error(f"Audio file does not exist: {path_audio_file}")
         raise FileNotFoundError(f"Audio file not found: {path_audio_file}")
 
     _model = model if not isinstance(model, str) else _load_whisper(model)
@@ -95,50 +78,30 @@ def transcribe(
     DLOG.info(f"Transcribing {path_audio_file}...")
 
     try:
-        try:
-            result = _model.transcribe(
+        result = _model.transcribe(
+            str(path_audio_file),
+            verbose=False,
+            initial_prompt=Prompts.WHISPER_INITIAL_PROMPT,
+        )
+    except torch.cuda.OutOfMemoryError:
+        result = _fallback_to_cpu(
+            lambda: _model.transcribe(
                 str(path_audio_file),
                 verbose=False,
                 initial_prompt=Prompts.WHISPER_INITIAL_PROMPT,
-            )
-        except torch.cuda.OutOfMemoryError:
-            result = _fallback_to_cpu(
-                lambda: _model.transcribe(
-                    str(path_audio_file),
-                    verbose=False,
-                    initial_prompt=Prompts.WHISPER_INITIAL_PROMPT,
-                ),
-                context=f"transcribing {path_audio_file.name}",
-                model=_model,
-            )
+            ),
+            context=f"transcribing {path_audio_file.name}",
+            model=_model,
+        )
 
-        elapsed = time.perf_counter() - startTime
-        DLOG.info(f"Transcription done in {elapsed:.2f}s for {path_audio_file.name}")
+    elapsed = time.perf_counter() - startTime
+    DLOG.info(f"Transcription done in {elapsed:.2f}s for {path_audio_file.name}")
 
-        if path_ouput is None:
-            try:
-                print(result)
-            except BrokenPipeError:
-                DLOG.warning("Output pipe closed while printing transcript.")
-
-    except FileNotFoundError as e:
-        if "ffmpeg" in str(e).lower():
-            DLOG.error(f"FFmpeg is not installed or not found in system PATH: {e}")
-        else:
-            DLOG.error(f"File not found: {e}")
-        raise
-
-    except MemoryError:
-        DLOG.error(f"System memory exhausted while processing {path_audio_file.name}")
-        raise
-
-    except RuntimeError as e:
-        DLOG.error(f"Runtime error while transcribing {path_audio_file.name}: {e}")
-        raise
-
-    except Exception:
-        DLOG.exception(f"Unexpected error while transcribing {path_audio_file}")
-        raise
+    if path_ouput is None:
+        try:
+            print(result)
+        except BrokenPipeError:
+            DLOG.warning("Output pipe closed while printing transcript.")
 
     PrjPaths.TRANSCRIPTS_RAW.mkdir(parents=True, exist_ok=True)
     output_file = PrjPaths.TRANSCRIPTS_RAW / f"{path_audio_file.stem}.txt"
@@ -161,8 +124,7 @@ def batch_transcribe(
     DLOG.info("Starting audio transcription workflow...")
 
     if not input_folder.exists():
-        DLOG.error(f"Audio files directory does not exist: {input_folder}")
-        raise FileNotFoundError()
+        raise FileNotFoundError(f"Audio files directory does not exist: {input_folder}")
 
     recordings: list[Path] = [
         item for item in input_folder.iterdir()
@@ -170,8 +132,7 @@ def batch_transcribe(
     ]
 
     if not recordings:
-        DLOG.error(f"No audio files found in directory: {input_folder}")
-        raise FileNotFoundError()
+        raise FileNotFoundError(f"No audio files found in directory: {input_folder}")
 
     DLOG.info(
         f"Found {len(recordings)} recording(s) to transcribe in {input_folder}:"
