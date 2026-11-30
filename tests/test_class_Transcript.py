@@ -1,0 +1,77 @@
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+from typing_extensions import TypedDict
+
+project_root = Path(__file__).parent.parent
+sys.path.insert(0, str(project_root))
+
+from ModelClient import ModelClient, ModelResult
+from Transcript import Transcript
+
+
+class TranscriptFile(TypedDict):
+    path: Path
+    text: str
+
+
+@pytest.fixture
+def mock_model_client():
+    mock_client = MagicMock(spec=ModelClient)
+    mock_client.query.return_value = ModelResult(
+        text="this is the result text",
+        raw={"text": "this is the result text"},
+    )
+    return mock_client
+
+@pytest.fixture
+def test_transcript_file():
+    path = Path("tests/sources/test_audio_split_script.txt")
+    text = path.read_text()
+
+    return TranscriptFile(
+        path = path,
+        text = text,
+    )
+    
+def test_transcript_from_file_default(
+    test_transcript_file: TranscriptFile, 
+    mock_model_client: ModelClient
+):
+
+    obj_transcript = Transcript.from_file(test_transcript_file["path"], mock_model_client)
+
+    assert isinstance(obj_transcript, Transcript)
+    assert obj_transcript.path == test_transcript_file["path"]
+    assert obj_transcript.text == test_transcript_file["text"]
+    assert len(obj_transcript.formats) == 0
+
+
+def test_transcript_from_file_file_not_found(mock_model_client: ModelClient):
+
+    mock_path: Path = MagicMock(spec=Path)
+    mock_path.exists.return_value = False
+    mock_path.is_file.return_value = False
+
+    with pytest.raises(FileNotFoundError):
+        Transcript.from_file(mock_path, mock_model_client)
+
+
+
+def test_transcript_file_save(
+    test_transcript_file: TranscriptFile,
+    mock_model_client: ModelClient,
+    tmp_path: Path,
+):
+    tmp_output_path = tmp_path / "saved_transcript.txt"
+
+    transcript = Transcript.from_file(test_transcript_file["path"], mock_model_client)
+    assert isinstance(transcript, Transcript)
+
+    saved_path = transcript.save(tmp_output_path)
+    assert saved_path == tmp_output_path
+    assert tmp_output_path.read_text(encoding="utf-8") == test_transcript_file["text"]
+
+
