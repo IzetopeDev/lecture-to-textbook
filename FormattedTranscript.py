@@ -1,0 +1,401 @@
+"""Format raw lecture transcripts into structured Markdown documents using an LLM."""
+
+from __future__ import annotations
+
+import argparse
+import re
+from dataclasses import dataclass
+from datetime import date
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from helpers import DLOG
+from ModelClient import ModelClient, ModelResult, _load_model
+from settings import FormatPrompts, PrjPaths
+
+
+class TranscriptFormat(StrEnum):
+    """Identifiers for formatting stages applied to a Transcript."""
+
+    READABLE = "readable_format"
+    OBSIDIAN = "obsidian_format"
+    REFERENCE = "reference_format"
+    HEADERS = "headers_format"
+    LECTURE_NOTES = "lecture_notes_format"
+
+
+def _split_bullet_items(section: str, split_pattern: str) -> list[str]:
+    """Split a bulleted model output section into a list of non-empty stripped items.
+
+    Args:
+        section: Raw text section containing bulleted items.
+        split_pattern: Regex pattern separating individual bullet items.
+
+    Returns:
+        List of cleaned item strings with empty entries removed.
+    """
+    return [
+        item.strip()
+        for item in re.split(split_pattern, section.strip())
+        if item.strip()
+    ]
+
+
+def _find_sentence_pos(text: str, sentence: str, start: int = 0) -> int:
+    """Locate a sentence in text, falling back to whitespace-normalized matching.
+
+    Args:
+        text: Full transcript text to search.
+        sentence: Anchor sentence to locate.
+        start: Character offset to begin searching from.
+
+    Returns:
+        Starting character index of the match, or -1 if not found.
+    """
+    pos = text.find(sentence, start)
+    if pos != -1:
+        return pos
+
+    pos = text.find(sentence)
+    if pos != -1:
+        return pos
+
+    tokens = sentence.strip().split()
+    if not tokens:
+        return -1
+
+    pattern = re.compile(r"\s+".join(re.escape(tok) for tok in tokens))
+    match = pattern.search(text, start) or pattern.search(text)
+    return match.start() if match else -1
+
+
+@dataclass(frozen=True)
+class FormattedTranscript:
+    """Immutable representation of a transcript and its applied formatting stages.
+
+    NOTE: Currently assumes no chunking; chunking support can be added later.
+
+    Attributes:
+        path: Source file path of the transcript.
+        text: Current transcript text content.
+        model: LLM backend used to run formatting transformations.
+        formats: Ordered tuple of formatting stages already applied.
+        model_results: Optional history of raw ModelResult objects when keep_results is True.
+        keep_results: Whether to retain raw model results in memory across transforms.
+    """
+
+    path: Path
+    text: str
+    model: ModelClient
+    formats: tuple[TranscriptFormat, ...] = ()
+    model_results: tuple[ModelResult, ...] = ()
+    keep_results: bool = False
+
+    @classmethod
+    def from_file(
+        cls,
+        path: Path,
+        model: ModelClient,
+        *,
+        keep_results: bool = False,
+    ) -> FormattedTranscript:
+        """Load a raw Transcript from path.
+
+        Args:
+            path: Path to the UTF-8 transcript file.
+            model: LLM backend to attach to the transcript.
+            keep_results: Whether to retain raw model responses across transforms.
+
+        Returns:
+            New Transcript instance initialized with the file contents.
+
+        Raises:
+            FileNotFoundError: If the transcript file does not exist.
+        """
+        DLOG.info(f"Reading transcript from {path}")
+        if not path.is_file():
+            raise FileNotFoundError(f"Transcript file not found: {path}")
+            
+        text = path.read_text(encoding="utf-8")
+        
+        return cls(path=path, text=text, model=model, keep_results=keep_results)
+
+    def save(self, output_path: Path) -> Path:
+        """Write the current transcript text to a UTF-8 file.
+
+        Args:
+            output_path: Destination file path; parent directories are created if needed.
+
+        Returns:
+            The path where the file was written.
+        """
+        
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(self.text, encoding="utf-8")
+        
+        DLOG.info(f"Saved formatted transcript ({', '.join(self.formats) or 'raw'}) to {output_path}")
+        return output_path
+
+    def _with_result(
+        self,
+        text: str,
+        result: ModelResult,
+        fmt: TranscriptFormat,
+    ) -> FormattedTranscript:
+        """Return a new Transcript updated with transformed text and format metadata.
+
+        Args:
+            text: Newly formatted transcript text.
+            result: ModelResult produced by the transformation.
+            fmt: Formatting stage identifier to append to formats.
+
+        Returns:
+            New Transcript instance with updated text and metadata.
+        """
+        next_results = (*self.model_results, result) if self.keep_results else self.model_results
+        return FormattedTranscript(
+            path=self.path,
+            text=text,
+            model=self.model,
+            formats=(*self.formats, fmt),
+            model_results=next_results,
+            keep_results=self.keep_results,
+        )
+
+    def _query_transform(
+        self,
+        job_prompt: str,
+        fmt: TranscriptFormat,
+        **query_kwargs: Any,
+    ) -> FormattedTranscript:
+        """Run a single-shot prompt transformation on the current transcript text.
+
+        Args:
+            job_prompt: Task-specific prompt prepended to the transcript text.
+            fmt: Formatting stage identifier for this transformation.
+            **query_kwargs: Optional keyword overrides forwarded to ``model.query``.
+
+        Returns:
+            New Transcript containing the model's transformed output.
+        """
+        DLOG.info(f"Applying '{fmt}' to {self.path.name}...")
+        result = self.model.query(
+            job_prompt + self.text,
+            sysprompt=FormatPrompts.SYSTEM,
+            **query_kwargs,
+        )
+        return self._with_result(result["text"], result, fmt)
+
+    def _ensure_formats(self, *required: TranscriptFormat) -> FormattedTranscript:
+        """Apply any missing prerequisite formats in the specified order.
+
+        Args:
+            *required: Ordered formatting stages that must be present before continuing.
+
+        Returns:
+            Current or newly transformed Transcript with all required formats applied.
+        """
+        current = self
+        dispatch = {
+            TranscriptFormat.READABLE: lambda t: t.readable_format(),
+            TranscriptFormat.HEADERS: lambda t: t.headers_format(),
+            TranscriptFormat.OBSIDIAN: lambda t: t.obsidian_format(),
+            TranscriptFormat.REFERENCE: lambda t: t.reference_format(),
+            TranscriptFormat.LECTURE_NOTES: lambda t: t.lecture_notes_format(),
+        }
+        for fmt in required:
+            if fmt not in current.formats:
+                current = dispatch[fmt](current)
+        return current
+
+    def readable_format(self, **query_kwargs: Any) -> FormattedTranscript:
+        """Clean the transcript into readable English prose without dropping content.
+
+        Args:
+            **query_kwargs: Optional keyword overrides forwarded to ``model.query``.
+
+        Returns:
+            New Transcript with TranscriptFormat.READABLE applied.
+        """
+        return self._query_transform(
+            FormatPrompts.READABLE.prompt,
+            TranscriptFormat.READABLE,
+            **query_kwargs,
+        )
+
+    def obsidian_format(self, **query_kwargs: Any) -> FormattedTranscript:
+        """Format the transcript with Obsidian-compatible Markdown, LaTeX, and tables.
+
+        Ensures readable_format has been applied first.
+
+        Args:
+            **query_kwargs: Optional keyword overrides forwarded to ``model.query``.
+
+        Returns:
+            New Transcript with TranscriptFormat.OBSIDIAN applied.
+        """
+        current = self._ensure_formats(TranscriptFormat.READABLE)
+        return current._query_transform(
+            FormatPrompts.OBSIDIAN.prompt,
+            TranscriptFormat.OBSIDIAN,
+            **query_kwargs,
+        )
+
+    def reference_format(self, **query_kwargs: Any) -> FormattedTranscript:
+        """Insert bold thought-bubble headings before topic-shift anchor sentences.
+
+        Ensures readable_format has been applied first, queries the model for paired
+        thought bubbles and anchor sentences, and prepends each bubble to its match.
+
+        Args:
+            **query_kwargs: Optional keyword overrides forwarded to ``model.query``.
+
+        Returns:
+            New Transcript with TranscriptFormat.REFERENCE applied.
+
+        Raises:
+            ValueError: If the model output does not contain the expected section separator.
+        """
+        current = self._ensure_formats(TranscriptFormat.READABLE)
+        spec = FormatPrompts.REFERENCE
+
+        DLOG.info(f"Applying '{TranscriptFormat.REFERENCE}' to {current.path.name}...")
+        result = current.model.query(
+            spec.prompt + current.text,
+            sysprompt=FormatPrompts.SYSTEM,
+            **query_kwargs,
+        )
+
+        sections = result["text"].split(spec.section_separator)
+        if len(sections) < 2:
+            raise ValueError(
+                f"Expected '{spec.section_separator}' to split reference output into 2 sections, "
+                f"got {len(sections)}."
+            )
+
+        bubbles = _split_bullet_items(sections[0], spec.item_split_pattern)
+        sentences = _split_bullet_items(sections[1], spec.item_split_pattern)
+
+        if len(bubbles) != len(sentences):
+            DLOG.warning(
+                f"Reference format count mismatch: {len(bubbles)} thought bubble(s) vs "
+                f"{len(sentences)} anchor sentence(s). Pairing up to the shorter list."
+            )
+
+        new_text = current.text
+        search_start = 0
+        for bubble, sentence in zip(bubbles, sentences):
+            pos = _find_sentence_pos(new_text, sentence, start=search_start)
+            if pos == -1:
+                DLOG.warning(f"Anchor sentence not found; skipping thought bubble '{bubble}': {sentence!r}")
+                continue
+
+            prefix = f"\n\n**{bubble}**\n"
+            new_text = f"{new_text[:pos]}{prefix}{new_text[pos:]}"
+            search_start = pos + len(prefix) + len(sentence)
+
+        return current._with_result(new_text, result, TranscriptFormat.REFERENCE)
+
+    def headers_format(self, **query_kwargs: Any) -> FormattedTranscript:
+        """Add H1/H2 Markdown headers and lightly reorganize into textbook-like flow.
+
+        Ensures readable_format has been applied first.
+
+        Args:
+            **query_kwargs: Optional keyword overrides forwarded to ``model.query``.
+
+        Returns:
+            New Transcript with TranscriptFormat.HEADERS applied.
+        """
+        current = self._ensure_formats(TranscriptFormat.READABLE)
+        return current._query_transform(
+            FormatPrompts.HEADERS.prompt,
+            TranscriptFormat.HEADERS,
+            **query_kwargs,
+        )
+
+    def lecture_notes_format(self, **query_kwargs: Any) -> FormattedTranscript:
+        """Wrap formatted notes with TL;DR, Must Knows, Actionables, and Footnotes.
+
+        Ensures readable, headers, and obsidian formats have been applied in order
+        before generating the front matter and footnotes sections.
+
+        Args:
+            **query_kwargs: Optional keyword overrides forwarded to ``model.query``.
+
+        Returns:
+            New Transcript with TranscriptFormat.LECTURE_NOTES applied.
+        """
+        current = self._ensure_formats(
+            TranscriptFormat.READABLE,
+            TranscriptFormat.HEADERS,
+            TranscriptFormat.OBSIDIAN,
+        )
+        spec = FormatPrompts.LECTURE_NOTES
+
+        DLOG.info(f"Applying '{TranscriptFormat.LECTURE_NOTES}' to {current.path.name}...")
+        result = current.model.query(
+            spec.prompt + current.text,
+            sysprompt=FormatPrompts.SYSTEM,
+            **query_kwargs,
+        )
+
+        sections = result["text"].split(spec.section_separator)
+        front_matter = sections[0].strip() if sections else ""
+        footnotes = sections[1].strip() if len(sections) > 1 else ""
+
+        if len(sections) < 2:
+            DLOG.warning(
+                f"Expected '{spec.section_separator}' in lecture notes output; "
+                "proceeding without footnotes section."
+            )
+
+        parts = [part for part in (front_matter, current.text, footnotes) if part]
+        new_text = "\n\n".join(parts)
+
+        return current._with_result(new_text, result, TranscriptFormat.LECTURE_NOTES)
+
+
+def _resolve_transcript_path(filename: str) -> Path:
+    """Resolve a transcript filename or direct path to a Path object.
+
+    Args:
+        filename: Direct path or filename relative to PrjPaths.TRANSCRIPTS_RAW.
+
+    Returns:
+        Resolved Path to the transcript file.
+    """
+    candidate = Path(filename)
+    if candidate.is_absolute() or candidate.exists():
+        return candidate
+    return PrjPaths.TRANSCRIPTS_RAW / candidate
+
+
+def main() -> None:
+    """CLI entry point to generate reference transcript and lecture notes Markdown files."""
+    parser = argparse.ArgumentParser(description="Format a raw lecture transcript into Markdown notes.")
+    parser.add_argument(
+        "filename",
+        nargs="?",
+        default="filename.txt",
+        help="Transcript filename inside PrjPaths.TRANSCRIPTS_RAW (or a direct path).",
+    )
+    args = parser.parse_args()
+
+    model = _load_model()
+    path_transcript = _resolve_transcript_path(args.filename)
+    transcript = FormattedTranscript.from_file(path_transcript, model)
+
+    # Run readable_format once and reuse it for both outputs to avoid a duplicate model call.
+    readable_transcript = transcript.readable_format()
+    reference_transcript = readable_transcript.reference_format()
+    lecture_notes = readable_transcript.lecture_notes_format()
+
+    today = date.today().isoformat()
+    reference_transcript.save(PrjPaths.TRANSCRIPTS_CLEANED / f"{today} reference transcript.md")
+    lecture_notes.save(PrjPaths.TRANSCRIPTS_CLEANED / f"{today} lecture notes.md")
+
+
+if __name__ == "__main__":
+    main()
