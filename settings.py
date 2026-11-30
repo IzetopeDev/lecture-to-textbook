@@ -21,7 +21,7 @@ class PrjPaths:
     TMP: Path = Path('./tmp')
     TMP_AUDIO_CHUNKS = Path('./tmp/audio_chunks')
     TMP_TRANSCRIPT_CHUNKS = Path('./tmp/transcript_chunks')
-    localmodels: Path = Path('./localmodels')
+    LOCAL_MODELS: Path = Path('./localmodels')
 
 class PrjModels:
     TRANSCRIPTION: str = "medium.en"

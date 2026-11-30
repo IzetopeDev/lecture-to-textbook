@@ -150,8 +150,9 @@ class LocalModel:
 
     def __init__(
         self,
-        model: str = "gemma-4-E4B-it-Q4_K_M.gguf",
+        model_or_localhost_url: str | None = None,
         *,
+        model: str = "gemma-4-E4B-it-Q4_K_M.gguf",
         localhost_url: str | None = None,
         num_ctx: int = ModelDefaults.NUM_CTX,
         n_gpu_layers: int = -1,
@@ -162,15 +163,16 @@ class LocalModel:
     ) -> None:
         """Initialize a local model client via a localhost server URL or local GGUF file.
 
-        If ``localhost_url`` is provided (or ``model`` is an ``http(s)``/``localhost`` URL),
+        If a localhost URL is provided (via ``model_or_localhost_url`` or ``localhost_url``),
         ``query()`` sends HTTP requests to that endpoint without loading a local ``Llama``
         instance upfront. If the HTTP request fails, it falls back to loading the local
         GGUF via ``llama_cpp.Llama``.
 
         Args:
-            model: GGUF filename/path under ``PrjPaths.localmodels / "gemma4"``,
-                or a localhost URL (e.g. ``"http://localhost:8080"``). When ``localhost_url``
-                is also set, ``model`` is used as the API model name (and fallback GGUF).
+            model_or_localhost_url: Optional positional GGUF filename/path or localhost
+                URL (e.g. ``"http://localhost:8080"``).
+            model: GGUF filename/path under ``PrjPaths.localmodels / "gemma4"`` (or API
+                model name when ``localhost_url`` is set).
             localhost_url: Optional localhost server URL (e.g. ``"http://localhost:8080"``).
             num_ctx: Context window size in tokens.
             n_gpu_layers: Number of layers to offload to GPU (``-1`` = all layers).
@@ -179,11 +181,20 @@ class LocalModel:
             timeout: HTTP request timeout in seconds for localhost API calls.
             **llama_kwargs: Extra keyword arguments forwarded to ``llama_cpp.Llama``.
         """
+        default_gguf = "gemma-4-E4B-it-Q4_K_M.gguf"
         raw_url = localhost_url
-        if raw_url is None and self._looks_like_url(model):
-            raw_url = model
-            self._fallback_model = "gemma-4-E4B-it-Q4_K_M.gguf"
-            self.model_name = ModelDefaults.MODEL
+        if model_or_localhost_url is not None:
+            if self._looks_like_url(model_or_localhost_url):
+                if raw_url is None:
+                    raw_url = model_or_localhost_url
+                self._fallback_model = model
+                self.model_name = ModelDefaults.MODEL if model == default_gguf else model
+            else:
+                self._fallback_model = model_or_localhost_url
+                self.model_name = model_or_localhost_url
+        elif raw_url is not None:
+            self._fallback_model = model
+            self.model_name = ModelDefaults.MODEL if model == default_gguf else model
         else:
             self._fallback_model = model
             self.model_name = model
@@ -228,7 +239,7 @@ class LocalModel:
     def _load_llama(self) -> Llama:
         model_path = Path(self._fallback_model)
         if not model_path.is_absolute() and not model_path.exists():
-            model_path = PrjPaths.localmodels / "gemma4" / self._fallback_model
+            model_path = PrjPaths.LOCAL_MODELS / "gemma4" / self._fallback_model
 
         if not model_path.is_file():
             raise FileNotFoundError(f"GGUF model file not found: {model_path}")
