@@ -478,7 +478,13 @@ class LocalModel:
             max_output_tokens: Maximum number of tokens to generate.
             stop_sequences: Optional list of stop strings.
             seed: Optional random seed for reproducibility.
-            **kwargs: Extra backend-specific keyword arguments.
+            **kwargs: Extra keyword arguments merged into the HTTP request JSON
+                payload (for localhost API calls, e.g. ``tool_choice``,
+                ``response_format``, ``keep_alive``) or forwarded to
+                ``Llama.create_chat_completion`` (for local ``llama_cpp`` inference,
+                e.g. ``tool_choice``, ``response_format``, ``min_p``,
+                ``presence_penalty``, ``frequency_penalty``, ``grammar``).
+                ``stream=True`` is not supported.
 
         Returns:
             ModelResult containing the stripped response text and raw response dict.
