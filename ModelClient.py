@@ -1,20 +1,17 @@
-
-"""LLM client protocol and Gemini backend implementation."""
+"""LLM client protocol with Gemini and Ollama local backend implementations."""
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-from typing import Any, Literal, Protocol, TypedDict
-from urllib.parse import urlparse
+from types import TracebackType
+from typing import Any, Literal, Protocol, Self, TypedDict
 
-import requests
+import httpx
+import ollama
 from google import genai
 from google.genai import types
-from llama_cpp import Llama
 
 from helpers import DLOG
-from settings import ModelDefaults, PrjEnv, PrjModels, PrjPaths
+from settings import ModelDefaults, PrjEnv, PrjModels
 
 
 class ModelResult(TypedDict):
@@ -56,9 +53,9 @@ class ModelClient(Protocol):
             max_output_tokens: Optional cap on generated tokens.
             stop_sequences: Optional list of stop strings.
             seed: Optional random seed for reproducibility.
-            **kwargs: Additional backend-specific options (e.g. context size such as
-                ``num_ctx`` for local models, or ``thinking_config`` / ``response_mime_type``
-                for Gemini).
+            **kwargs: Additional backend-specific options (e.g. ``num_ctx``,
+                ``repeat_penalty``, ``keep_alive``, ``options`` for Ollama, or
+                ``thinking_config`` / ``response_mime_type`` for Gemini).
 
         Returns:
             ModelResult containing the generated text and raw response.
@@ -101,7 +98,7 @@ class GeminiModel:
         stop_sequences: list[str] | None = None,
         seed: int | None = None,
         **kwargs: Any,
-    ) -> ModelResult:   
+    ) -> ModelResult:
         """Send a prompt to the configured Gemini model.
 
         Args:
@@ -145,75 +142,100 @@ class GeminiModel:
             DLOG.warning(f"Model '{self.model_name}' returned empty text.")
         return {"text": text, "raw": response}
 
+
 class LocalModel:
-    """Local GGUF model client supporting localhost HTTP APIs with ``llama_cpp.Llama`` fallback."""
+    """Local LLM client powered by the official ``ollama`` Python SDK.
+
+    Ollama automatically detects and offloads layers to available GPUs (CUDA/ROCm/Metal)
+    while still exposing full runtime granularity via ``options`` (``num_ctx``,
+    ``temperature``, ``top_p``, ``top_k``, ``repeat_penalty``, ``num_predict``,
+    ``stop``, ``seed``, etc.).
+    """
 
     def __init__(
         self,
-        model_or_localhost_url: str | None = None,
+        model_or_host: str | None = None,
         *,
-        model: str = "gemma-4-E4B-it-Q4_K_M.gguf",
+        model: str = ModelDefaults.MODEL,
+        host: str | None = None,
         localhost_url: str | None = None,
         num_ctx: int = ModelDefaults.NUM_CTX,
-        n_gpu_layers: int = -1,
-        flash_attn: bool = True,
-        verbose: bool = False,
+        temperature: float = ModelDefaults.TEMPERATURE,
+        top_p: float = ModelDefaults.TOP_P,
+        top_k: int = ModelDefaults.TOP_K,
+        repeat_penalty: float = ModelDefaults.REPEAT_PENALTY,
+        max_output_tokens: int | None = ModelDefaults.MAX_OUTPUT_TOKENS,
+        stop_sequences: list[str] | None = ModelDefaults.STOP_SEQUENCES,
+        seed: int | None = ModelDefaults.SEED,
+        enable_thinking: bool | Literal["low", "medium", "high"] = ModelDefaults.ENABLE_THINKING,
+        keep_alive: float | str | None = None,
         timeout: float = ModelDefaults.TIMEOUT,
-        **llama_kwargs: Any,
+        verbose: bool = False,
+        **default_options: Any,
     ) -> None:
-        """Initialize a local model client via a localhost server URL or local GGUF file.
-
-        If a localhost URL is provided (via ``model_or_localhost_url`` or ``localhost_url``),
-        ``query()`` sends HTTP requests to that endpoint without loading a local ``Llama``
-        instance upfront. If the HTTP request fails, it falls back to loading the local
-        GGUF via ``llama_cpp.Llama``.
+        """Initialize an Ollama-backed local model client.
 
         Args:
-            model_or_localhost_url: Optional positional GGUF filename/path or localhost
-                URL (e.g. ``"http://localhost:8080"``).
-            model: GGUF filename/path under ``PrjPaths.localmodels / "gemma4"`` (or API
-                model name when ``localhost_url`` is set).
-            localhost_url: Optional localhost server URL (e.g. ``"http://localhost:8080"``).
-            num_ctx: Context window size in tokens.
-            n_gpu_layers: Number of layers to offload to GPU (``-1`` = all layers).
-            flash_attn: Whether to enable Flash Attention to save VRAM on long contexts.
-            verbose: Whether to enable llama.cpp C++ logging.
-            timeout: HTTP request timeout in seconds for localhost API calls.
-            **llama_kwargs: Extra keyword arguments forwarded to ``llama_cpp.Llama``.
+            model_or_host: Optional positional Ollama model name (e.g. ``"gemma4:e4b"``)
+                or server host URL (e.g. ``"http://localhost:11434"``).
+            model: Ollama model tag/name (defaults to ``ModelDefaults.MODEL``).
+            host: Ollama server URL (defaults to ``ModelDefaults.LOCALHOST_URL``).
+            localhost_url: Backwards-compatible alias for ``host``.
+            num_ctx: Default context window size in tokens.
+            temperature: Default sampling temperature.
+            top_p: Default nucleus sampling probability threshold.
+            top_k: Default top-k sampling token limit.
+            repeat_penalty: Default repetition penalty.
+            max_output_tokens: Default maximum generated tokens (Ollama ``num_predict``).
+            stop_sequences: Default list of stop strings.
+            seed: Default random seed for reproducibility.
+            enable_thinking: Default reasoning/thinking mode passed to Ollama ``think``.
+            keep_alive: How long Ollama keeps the model loaded after a request
+                (e.g. ``"5m"``, ``0`` to unload immediately, ``None`` for server default).
+            timeout: HTTP timeout in seconds forwarded to ``ollama.Client``.
+            verbose: If True, logs resolved options and token/timing stats on each query.
+            **default_options: Additional default Ollama ``options`` keys (e.g. ``min_p``,
+                ``presence_penalty``, ``frequency_penalty``, ``num_gpu``, ``num_thread``).
         """
-        default_gguf = "gemma-4-E4B-it-Q4_K_M.gguf"
-        raw_url = localhost_url
-        if model_or_localhost_url is not None:
-            if self._looks_like_url(model_or_localhost_url):
-                if raw_url is None:
-                    raw_url = model_or_localhost_url
-                self._fallback_model = model
-                self.model_name = ModelDefaults.MODEL if model == default_gguf else model
+        raw_host = host if host is not None else localhost_url
+
+        if model_or_host is not None:
+            if self._looks_like_url(model_or_host):
+                if raw_host is None:
+                    raw_host = model_or_host
+                self.model_name = model
             else:
-                self._fallback_model = model_or_localhost_url
-                self.model_name = model_or_localhost_url
-        elif raw_url is not None:
-            self._fallback_model = model
-            self.model_name = ModelDefaults.MODEL if model == default_gguf else model
+                self.model_name = model_or_host
         else:
-            self._fallback_model = model
             self.model_name = model
 
-        self.localhost_url: str | None = (
-            self._normalize_url(raw_url) if raw_url is not None else None
-        )
-        self._num_ctx = num_ctx
-        self._n_gpu_layers = n_gpu_layers
-        self._flash_attn = flash_attn
-        self._verbose = verbose
+        self.host: str = self._normalize_url(raw_host or ModelDefaults.LOCALHOST_URL)
+        self.localhost_url: str = self.host
         self._timeout = timeout
-        self._llama_kwargs = llama_kwargs
-        self._llm: Llama | None = None
+        self._verbose = verbose
+        self._keep_alive = keep_alive
+        self._enable_thinking = enable_thinking
 
-        if self.localhost_url is None:
-            self._llm = self._load_llama()
-        else:
-            DLOG.info(f"Configured LocalModel to query localhost server '{self.localhost_url}'.")
+        self._default_options: dict[str, Any] = {
+            "num_ctx": num_ctx,
+            "temperature": temperature,
+            "top_p": top_p,
+            "top_k": top_k,
+            "repeat_penalty": repeat_penalty,
+            **{k: v for k, v in default_options.items() if v is not None},
+        }
+        if max_output_tokens is not None:
+            self._default_options["num_predict"] = max_output_tokens
+        if stop_sequences is not None:
+            self._default_options["stop"] = stop_sequences
+        if seed is not None:
+            self._default_options["seed"] = seed
+
+        self._client = ollama.Client(host=self.host, timeout=self._timeout)
+        DLOG.info(
+            f"Configured Ollama LocalModel '{self.model_name}' at '{self.host}' "
+            f"(num_ctx={num_ctx})."
+        )
 
     @staticmethod
     def _looks_like_url(value: str) -> bool:
@@ -221,56 +243,15 @@ class LocalModel:
         return stripped.startswith(("http://", "https://", "http:", "https:", "localhost"))
 
     @staticmethod
-    def _normalize_url(localhost_url: str) -> str:
-        url = localhost_url.strip().rstrip("/")
-        if url.startswith("http:") and not url.startswith("http://"):
-            url = f"http://{url[5:].lstrip('/')}"
-        elif url.startswith("https:") and not url.startswith("https://"):
-            url = f"https://{url[6:].lstrip('/')}"
-        elif not url.startswith(("http://", "https://")):
-            url = f"http://{url}"
-        return url
-
-    @staticmethod
-    def _is_ollama_endpoint(url: str) -> bool:
-        parsed = urlparse(url)
-        return parsed.port == 11434 or "/api/" in parsed.path
-
-    def _load_llama(self) -> Llama:
-        model_path = Path(self._fallback_model)
-        if not model_path.is_absolute() and not model_path.exists():
-            model_path = PrjPaths.LOCAL_MODELS / "gemma4" / self._fallback_model
-
-        if not model_path.is_file():
-            raise FileNotFoundError(f"GGUF model file not found: {model_path}")
-
-        self.model_path = model_path
-        self.model_name = model_path.name
-        DLOG.info(f"Loading local GGUF model '{self.model_path}'...")
-        try:
-            return Llama(
-                model_path=str(self.model_path),
-                n_ctx=self._num_ctx,
-                n_gpu_layers=self._n_gpu_layers,
-                flash_attn=self._flash_attn,
-                verbose=self._verbose,
-                **self._llama_kwargs,
-            )
-        except Exception as exc:
-            print(
-                "\n[LocalModel FATAL] Failed to load GGUF model via llama_cpp: "
-                f"{exc}\n"
-                "Possible causes & suggestions:\n"
-                "  1. Insufficient VRAM (8 GB limit): Another process or local server may "
-                "still be occupying GPU memory—check `nvidia-smi` and stop unused servers.\n"
-                f"  2. Context window too large (`num_ctx={self._num_ctx}`): Try lowering "
-                "`num_ctx` (e.g. 16384 or 8192) or reducing `n_gpu_layers` to offload fewer "
-                "layers to VRAM.\n"
-                "  3. Ensure Flash Attention is enabled (`flash_attn=True`) and the GGUF "
-                "file is a 4-bit quant (e.g. Q4_K_M) that fits in 8 GB VRAM.\n",
-                file=sys.stderr,
-            )
-            raise
+    def _normalize_url(url: str) -> str:
+        cleaned = url.strip().rstrip("/")
+        if cleaned.startswith("http:") and not cleaned.startswith("http://"):
+            cleaned = f"http://{cleaned[5:].lstrip('/')}"
+        elif cleaned.startswith("https:") and not cleaned.startswith("https://"):
+            cleaned = f"https://{cleaned[6:].lstrip('/')}"
+        elif not cleaned.startswith(("http://", "https://")):
+            cleaned = f"http://{cleaned}"
+        return cleaned
 
     @staticmethod
     def _build_messages(
@@ -279,165 +260,38 @@ class LocalModel:
         sysprompt: str | None = None,
         system_role: Literal["system", "developer"] = ModelDefaults.SYSTEM_ROLE,
         messages: list[dict[str, Any]] | None = None,
-        enable_thinking: bool = ModelDefaults.ENABLE_THINKING,
     ) -> list[dict[str, Any]]:
         built: list[dict[str, Any]] = []
-        if enable_thinking:
-            sys_content = f"<|think|>\n{sysprompt}" if sysprompt else "<|think|>"
-            built.append({"role": system_role, "content": sys_content})
-        elif sysprompt:
+        if sysprompt:
             built.append({"role": system_role, "content": sysprompt})
-
         if messages:
             built.extend(messages)
         if prompt:
             built.append({"role": "user", "content": prompt})
         return built
 
-    def _query_http(
+    def unload(self) -> None:
+        """Ask Ollama to unload the model from GPU/RAM immediately (``keep_alive=0``)."""
+        try:
+            self._client.chat(model=self.model_name, messages=[], keep_alive=0)
+            DLOG.info(f"Unloaded Ollama model '{self.model_name}' from memory.")
+        except (ollama.ResponseError, httpx.HTTPError, OSError) as exc:
+            DLOG.warning(f"Failed to unload Ollama model '{self.model_name}': {exc}")
+
+    def close(self) -> None:
+        """Unload the model from Ollama memory."""
+        self.unload()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
         self,
-        chat_messages: list[dict[str, Any]],
-        *,
-        tools: list[dict[str, Any]] | None,
-        enable_thinking: bool,
-        preserve_thinking: bool,
-        temperature: float,
-        top_p: float,
-        top_k: int,
-        repeat_penalty: float,
-        max_output_tokens: int | None,
-        stop_sequences: list[str] | None,
-        seed: int | None,
-        **kwargs: Any,
-    ) -> ModelResult:
-        assert self.localhost_url is not None
-        base_url = self.localhost_url
-
-        if self._is_ollama_endpoint(base_url):
-            endpoint = base_url if base_url.endswith("/api/chat") else f"{base_url}/api/chat"
-            options: dict[str, Any] = {
-                "num_ctx": self._num_ctx,
-                "temperature": temperature,
-                "top_p": top_p,
-                "top_k": top_k,
-                "repeat_penalty": repeat_penalty,
-            }
-            if max_output_tokens is not None:
-                options["num_predict"] = max_output_tokens
-            if stop_sequences is not None:
-                options["stop"] = stop_sequences
-            if seed is not None:
-                options["seed"] = seed
-
-            payload: dict[str, Any] = {
-                "model": self.model_name,
-                "messages": chat_messages,
-                "stream": False,
-                "think": enable_thinking,
-                "options": options,
-                **kwargs,
-            }
-            if tools is not None:
-                payload["tools"] = tools
-
-            response = requests.post(endpoint, json=payload, timeout=self._timeout)
-            response.raise_for_status()
-            data = response.json()
-            text = (data.get("message", {}).get("content") or "").strip()
-            if not text:
-                DLOG.warning(f"Model '{self.model_name}' returned empty text.")
-            return {"text": text, "raw": data}
-
-        if base_url.endswith("/v1/chat/completions"):
-            endpoint = base_url
-        elif base_url.endswith("/v1"):
-            endpoint = f"{base_url}/chat/completions"
-        else:
-            endpoint = f"{base_url}/v1/chat/completions"
-
-        payload = {
-            "model": self.model_name,
-            "messages": chat_messages,
-            "temperature": temperature,
-            "top_p": top_p,
-            "top_k": top_k,
-            "n_ctx": self._num_ctx,
-            "repeat_penalty": repeat_penalty,
-            "stream": False,
-            "chat_template_kwargs": {
-                "enable_thinking": enable_thinking,
-                "preserve_thinking": preserve_thinking,
-            },
-            **kwargs,
-        }
-        if max_output_tokens is not None:
-            payload["max_tokens"] = max_output_tokens
-        if tools is not None:
-            payload["tools"] = tools
-        if stop_sequences is not None:
-            payload["stop"] = stop_sequences
-        if seed is not None:
-            payload["seed"] = seed
-
-        response = requests.post(endpoint, json=payload, timeout=self._timeout)
-        response.raise_for_status()
-        data = response.json()
-        choices = data.get("choices") or []
-        text = ""
-        if choices:
-            text = (choices[0].get("message", {}).get("content") or "").strip()
-        if not text:
-            DLOG.warning(f"Model '{self.model_name}' returned empty text.")
-        return {"text": text, "raw": data}
-
-    def _query_llama(
-        self,
-        chat_messages: list[dict[str, Any]],
-        *,
-        tools: list[dict[str, Any]] | None,
-        temperature: float,
-        top_p: float,
-        top_k: int,
-        repeat_penalty: float,
-        max_output_tokens: int | None,
-        stop_sequences: list[str] | None,
-        seed: int | None,
-        **kwargs: Any,
-    ) -> ModelResult:
-        if self._llm is None:
-            self._llm = self._load_llama()
-
-        if kwargs.get("stream"):
-            raise ValueError("Streaming is not supported by LocalModel.query().")
-        kwargs.pop("stream", None)
-
-        completion_kwargs: dict[str, Any] = {
-            "messages": chat_messages,
-            "temperature": temperature,
-            "top_p": top_p,
-            "top_k": top_k,
-            "repeat_penalty": repeat_penalty,
-            "max_tokens": max_output_tokens,
-            "stream": False,
-            **kwargs,
-        }
-        if tools is not None:
-            completion_kwargs["tools"] = tools
-        if stop_sequences is not None:
-            completion_kwargs["stop"] = stop_sequences
-        if seed is not None:
-            completion_kwargs["seed"] = seed
-
-        response = self._llm.create_chat_completion(**completion_kwargs)
-        if not isinstance(response, dict):
-            raise TypeError("Expected non-streaming response dict from create_chat_completion().")
-        choices = response.get("choices") or []
-        text = ""
-        if choices:
-            text = (choices[0].get("message", {}).get("content") or "").strip()
-        if not text:
-            DLOG.warning(f"Model '{self.model_name}' returned empty text.")
-        return {"text": text, "raw": response}
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        self.close()
 
     def query(
         self,
@@ -447,95 +301,155 @@ class LocalModel:
         system_role: Literal["system", "developer"] = ModelDefaults.SYSTEM_ROLE,
         messages: list[dict[str, Any]] | None = None,
         tools: list[dict[str, Any]] | None = ModelDefaults.TOOLS,
-        enable_thinking: bool = ModelDefaults.ENABLE_THINKING,
-        preserve_thinking: bool = ModelDefaults.PRESERVE_THINKING,
-        temperature: float | None = ModelDefaults.TEMPERATURE,
-        top_p: float | None = ModelDefaults.TOP_P,
-        top_k: int | None = ModelDefaults.TOP_K,
-        repeat_penalty: float = ModelDefaults.REPEAT_PENALTY,
-        max_output_tokens: int | None = ModelDefaults.MAX_OUTPUT_TOKENS,
-        stop_sequences: list[str] | None = ModelDefaults.STOP_SEQUENCES,
-        seed: int | None = ModelDefaults.SEED,
+        enable_thinking: bool | Literal["low", "medium", "high"] | None = None,
+        num_ctx: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        repeat_penalty: float | None = None,
+        max_output_tokens: int | None = None,
+        stop_sequences: list[str] | None = None,
+        seed: int | None = None,
+        keep_alive: float | str | None = None,
+        format: str | dict[str, Any] | None = None,
+        options: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> ModelResult:
-        """Query either the configured localhost HTTP server or the local ``Llama`` instance.
+        """Query the configured Ollama model via ``ollama.Client.chat``.
 
-        If ``localhost_url`` is configured, sends an HTTP request first and falls back to
-        loading and querying the local GGUF via ``llama_cpp.Llama`` on request failure.
+        Every parameter defaults to the instance configuration (which in turn defaults
+        to ``ModelDefaults``) and can be overridden per call.
 
         Args:
-            prompt: The user prompt text to send to the model.
+            prompt: User prompt text to send to the model.
             sysprompt: Optional system/developer instruction guiding model behavior.
             system_role: Role used for ``sysprompt`` (``"system"`` or ``"developer"``).
-            messages: Optional prior conversation messages.
-            tools: Optional list of OpenAI-format function/tool declarations.
-            enable_thinking: Whether to enable reasoning mode.
-            preserve_thinking: Whether to retain prior reasoning on tool-call turns (HTTP).
-            temperature: Sampling temperature.
-            top_p: Nucleus sampling probability threshold.
-            top_k: Top-k sampling token limit.
-            repeat_penalty: Repetition penalty applied during sampling.
-            max_output_tokens: Maximum number of tokens to generate.
+            messages: Optional prior conversation messages inserted before ``prompt``.
+            tools: Optional list of tool/function declarations supported by Ollama.
+            enable_thinking: Reasoning mode passed to Ollama ``think`` (``False``, ``True``,
+                or ``"low"``/``"medium"``/``"high"``). Defaults to the instance setting.
+            num_ctx: Optional per-call context window size in tokens.
+            temperature: Optional per-call sampling temperature.
+            top_p: Optional per-call nucleus sampling threshold.
+            top_k: Optional per-call top-k sampling token limit.
+            repeat_penalty: Optional per-call repetition penalty.
+            max_output_tokens: Optional cap on generated tokens (Ollama ``num_predict``).
             stop_sequences: Optional list of stop strings.
             seed: Optional random seed for reproducibility.
-            **kwargs: Extra keyword arguments merged into the HTTP request JSON
-                payload (for localhost API calls, e.g. ``tool_choice``,
-                ``response_format``, ``keep_alive``) or forwarded to
-                ``Llama.create_chat_completion`` (for local ``llama_cpp`` inference,
-                e.g. ``tool_choice``, ``response_format``, ``min_p``,
-                ``presence_penalty``, ``frequency_penalty``, ``grammar``).
+            keep_alive: Optional override for how long Ollama retains the model in VRAM.
+            format: Optional Ollama structured output format (``"json"`` or JSON Schema dict).
+            options: Optional dict of additional Ollama runtime options merged last
+                (e.g. ``min_p``, ``presence_penalty``, ``frequency_penalty``, ``num_gpu``).
+            **kwargs: Extra keyword arguments forwarded to ``ollama.Client.chat``.
                 ``stream=True`` is not supported.
 
         Returns:
-            ModelResult containing the stripped response text and raw response dict.
+            ModelResult containing the stripped response text and raw Ollama ChatResponse.
+
+        Raises:
+            ValueError: If ``stream=True`` is passed.
+            ollama.ResponseError: If Ollama returns an API error (e.g. model not pulled).
         """
+        if kwargs.get("stream"):
+            raise ValueError("Streaming is not supported by LocalModel.query().")
+        kwargs.pop("stream", None)
+
         chat_messages = self._build_messages(
             prompt,
             sysprompt=sysprompt,
             system_role=system_role,
             messages=messages,
-            enable_thinking=enable_thinking,
         )
-        eff_temp = ModelDefaults.TEMPERATURE if temperature is None else temperature
-        eff_top_p = ModelDefaults.TOP_P if top_p is None else top_p
-        eff_top_k = ModelDefaults.TOP_K if top_k is None else top_k
 
-        if self.localhost_url is not None:
-            try:
-                return self._query_http(
-                    chat_messages,
-                    tools=tools,
-                    enable_thinking=enable_thinking,
-                    preserve_thinking=preserve_thinking,
-                    temperature=eff_temp,
-                    top_p=eff_top_p,
-                    top_k=eff_top_k,
-                    repeat_penalty=repeat_penalty,
-                    max_output_tokens=max_output_tokens,
-                    stop_sequences=stop_sequences,
-                    seed=seed,
-                    **kwargs,
-                )
-            except requests.RequestException as exc:
-                DLOG.warning(
-                    f"Localhost API request to '{self.localhost_url}' failed ({exc}); "
-                    "falling back to local llama_cpp."
-                )
-                self.localhost_url = None
+        overrides: dict[str, Any] = {
+            "num_ctx": num_ctx,
+            "temperature": temperature,
+            "top_p": top_p,
+            "top_k": top_k,
+            "repeat_penalty": repeat_penalty,
+            "num_predict": max_output_tokens,
+            "stop": stop_sequences,
+            "seed": seed,
+        }
+        resolved_options: dict[str, Any] = {
+            **self._default_options,
+            **{k: v for k, v in overrides.items() if v is not None},
+        }
+        if options:
+            resolved_options.update({k: v for k, v in options.items() if v is not None})
 
-        return self._query_llama(
-            chat_messages,
-            tools=tools,
-            temperature=eff_temp,
-            top_p=eff_top_p,
-            top_k=eff_top_k,
-            repeat_penalty=repeat_penalty,
-            max_output_tokens=max_output_tokens,
-            stop_sequences=stop_sequences,
-            seed=seed,
+        eff_think = self._enable_thinking if enable_thinking is None else enable_thinking
+        eff_keep_alive = self._keep_alive if keep_alive is None else keep_alive
+
+        chat_kwargs: dict[str, Any] = {
+            "model": self.model_name,
+            "messages": chat_messages,
+            "stream": False,
+            "think": eff_think,
+            "options": resolved_options,
             **kwargs,
-        )
+        }
+        if tools is not None:
+            chat_kwargs["tools"] = tools
+        if eff_keep_alive is not None:
+            chat_kwargs["keep_alive"] = eff_keep_alive
+        if format is not None:
+            chat_kwargs["format"] = format
 
+        if self._verbose:
+            DLOG.info(
+                f"Querying Ollama model='{self.model_name}' think={eff_think} "
+                f"options={resolved_options}"
+            )
+        else:
+            DLOG.debug(
+                f"Querying Ollama model='{self.model_name}' think={eff_think} "
+                f"options={resolved_options}"
+            )
+
+        try:
+            response = self._client.chat(**chat_kwargs)
+        except ollama.ResponseError as exc:
+            DLOG.error(
+                f"Ollama error for model '{self.model_name}' at '{self.host}' "
+                f"(status {exc.status_code}): {exc.error}. "
+                f"Ensure the model is pulled (`ollama pull {self.model_name}`)."
+            )
+            raise
+        except Exception as exc:
+            DLOG.error(
+                f"Failed to query Ollama at '{self.host}': {exc}. "
+                "Ensure the Ollama server is running (`ollama serve`)."
+            )
+            raise
+
+        message = getattr(response, "message", None)
+        if message is not None:
+            content = getattr(message, "content", None) or ""
+        elif isinstance(response, dict):
+            content = (response.get("message") or {}).get("content") or ""
+        else:
+            content = ""
+
+        text = content.strip()
+        if not text:
+            DLOG.warning(f"Model '{self.model_name}' returned empty text.")
+
+        if self._verbose:
+            prompt_tokens = getattr(response, "prompt_eval_count", None)
+            eval_tokens = getattr(response, "eval_count", None)
+            eval_ns = getattr(response, "eval_duration", None)
+            tok_s = (
+                f"{eval_tokens / (eval_ns / 1e9):.1f} tok/s"
+                if eval_tokens and eval_ns
+                else "n/a"
+            )
+            DLOG.info(
+                f"Ollama response: prompt_tokens={prompt_tokens}, "
+                f"output_tokens={eval_tokens}, speed={tok_s}"
+            )
+
+        return {"text": text, "raw": response}
 
 
 def _load_model(
@@ -560,4 +474,3 @@ def _load_model(
         raise ValueError("Missing GEMINI_API_KEY in environment.")
     client = genai.Client(api_key=PrjEnv.GEMINI_API_KEY)
     return GeminiModel(client=client, model_name=model_name, **default_config)
-
