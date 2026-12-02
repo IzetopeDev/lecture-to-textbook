@@ -11,7 +11,7 @@ if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
 import transcribe
-from settings import PrjPaths
+from settings import PrjModels, PrjPaths
 
 # =====================================================================
 # Tests: Model Loading & CPU Fallback
@@ -190,3 +190,32 @@ def test_batch_transcribe_integration(tmp_path):
         assert expected_2.exists()
         assert expected_1.read_text() == "Integrated transcript text"
         assert expected_2.read_text() == "Integrated transcript text"
+
+
+# Full tests
+
+
+def test_transcribe_sample_lecture(capsys):
+    path_audio_file = Path("./tests/sources/1 of 20 Marketing Basics Myles Bassell.mp3")
+    path_output = PrjPaths.TMP_TRANSCRIPT_CHUNKS
+
+    result = transcribe.transcribe(
+        PrjModels.TRANSCRIPTION,
+        path_audio_file,
+        path_output
+    )
+
+    # assert #compare result to benchmark transcript and ensure quality is within range.
+
+    # ignoring error for now, because as of 2026-12-01 it's a Path for sure. 
+    result_output_file: Path = result["output_file"] # type: ignore
+    result_text: str = result["result"]["text"] #type: ignore
+
+    assert result_output_file.exists()  
+    assert result_output_file.parent == path_output 
+    assert result_output_file.read_text() == result_text
+
+    captured = capsys.readouterr()
+    assert captured.out.strip() == result_text.strip()
+
+    

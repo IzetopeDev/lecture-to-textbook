@@ -109,6 +109,7 @@ def transcribe(
         f.write(str(result["text"]))
     DLOG.info(f"Transcript successfully saved to {output_file}")
 
+    # TODO: change this into a typed dict   
     return {
         "result": result,
         "output_file": output_file
