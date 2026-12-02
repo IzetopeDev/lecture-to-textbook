@@ -21,7 +21,8 @@ class PrjPaths:
     TMP: Path = Path('./tmp')
     TMP_AUDIO_CHUNKS = Path('./tmp/audio_chunks')
     TMP_TRANSCRIPT_CHUNKS = Path('./tmp/transcript_chunks')
-    LOCAL_MODELS: Path = Path('./localmodels')
+    LOCAL_MODELS: Path = Path('./.venv/models/')
+    LOCAL_MODEL_DIR: Path = LOCAL_MODELS / "Gemma 4 E4B"
 
 class PrjModels:
     TRANSCRIPTION: str = "medium.en"
@@ -33,6 +34,7 @@ class PrjModels:
 class ModelDefaults:
     LOCALHOST_URL: str = "http://localhost:11434"
     MODEL: str = "hf.co/unsloth/gemma-4-E4B-it-GGUF:Q4_K_M"
+    LOCAL_GGUF_MODEL: str = "gemma-4-E4B-it-UD-Q4_K_XL.gguf"
     NUM_CTX: int = 32768
     MAX_OUTPUT_TOKENS: int = 4096
     TEMPERATURE: float = 1.0
