@@ -8,14 +8,18 @@ from typing_extensions import TypedDict
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
-from ModelClient import ModelClient, ModelResult
-from Transcript import Transcript
+from FormattedTranscript import FormattedTranscript
+from ModelClient import LocalModel, ModelClient, ModelResult
+from settings import PrjPaths
 
 
 class TranscriptFile(TypedDict):
     path: Path
     text: str
 
+@pytest.fixture
+def gemma4_model():
+    return LocalModel(verbose=True)
 
 @pytest.fixture
 def mock_model_client():
@@ -35,15 +39,15 @@ def test_transcript_file():
         path = path,
         text = text,
     )
-    
+
 def test_transcript_from_file_default(
-    test_transcript_file: TranscriptFile, 
+    test_transcript_file: TranscriptFile,
     mock_model_client: ModelClient
 ):
 
-    obj_transcript = Transcript.from_file(test_transcript_file["path"], mock_model_client)
+    obj_transcript = FormattedTranscript.from_file(test_transcript_file["path"], mock_model_client)
 
-    assert isinstance(obj_transcript, Transcript)
+    assert isinstance(obj_transcript, FormattedTranscript)
     assert obj_transcript.path == test_transcript_file["path"]
     assert obj_transcript.text == test_transcript_file["text"]
     assert len(obj_transcript.formats) == 0
@@ -56,8 +60,7 @@ def test_transcript_from_file_file_not_found(mock_model_client: ModelClient):
     mock_path.is_file.return_value = False
 
     with pytest.raises(FileNotFoundError):
-        Transcript.from_file(mock_path, mock_model_client)
-
+        FormattedTranscript.from_file(mock_path, mock_model_client)
 
 
 def test_transcript_file_save(
@@ -67,8 +70,8 @@ def test_transcript_file_save(
 ):
     tmp_output_path = tmp_path / "saved_transcript.txt"
 
-    transcript = Transcript.from_file(test_transcript_file["path"], mock_model_client)
-    assert isinstance(transcript, Transcript)
+    transcript = FormattedTranscript.from_file(test_transcript_file["path"], mock_model_client)
+    assert isinstance(transcript, FormattedTranscript)
 
     saved_path = transcript.save(tmp_output_path)
     assert saved_path == tmp_output_path
