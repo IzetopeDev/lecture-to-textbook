@@ -78,3 +78,26 @@ def test_transcript_file_save(
     assert tmp_output_path.read_text(encoding="utf-8") == test_transcript_file["text"]
 
 
+def test_transcript_format_readable(
+    test_transcript_file: TranscriptFile,
+    gemma4_model: ModelClient,
+):
+
+    transcript = FormattedTranscript.from_file(
+        test_transcript_file["path"],
+        gemma4_model,
+        keep_results=True
+    )
+
+    assert isinstance(gemma4_model, LocalModel)
+
+    output_path = PrjPaths.TMP / "test_results"
+    output_path.mkdir(parents=True, exist_ok=True)
+    output_file = output_path / test_transcript_file["path"].name
+
+    transcript.readable_format()
+    transcript.save(output_file)
+
+    assert output_path.exists()
+    assert output_path.read_text() == transcript.text
+    assert transcript.text != test_transcript_file["text"]
