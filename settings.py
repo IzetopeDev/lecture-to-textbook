@@ -33,15 +33,14 @@ class PrjModels:
 @dataclass(frozen=True)
 class ModelDefaults:
     LOCALHOST_URL: str = "http://localhost:11434"
-    MODEL: str = "hf.co/unsloth/gemma-4-E4B-it-GGUF:Q4_K_M"
-    LOCAL_GGUF_MODEL: str = "gemma-4-E4B-it-UD-Q4_K_XL.gguf"
+    MODEL: str = "hf.co/unsloth/gemma-4-E4B-it-GGUF:UD-Q4_K_XL"
     NUM_CTX: int = 32768
     MAX_OUTPUT_TOKENS: int = 4096
     TEMPERATURE: float = 1.0
     TOP_P: float = 0.95
     TOP_K: int = 64
     REPEAT_PENALTY: float = 1.0
-    ENABLE_THINKING: bool = False
+    ENABLE_THINKING: bool | Literal["low", "medium", "high"] = False
     PRESERVE_THINKING: bool = False
     SYSTEM_ROLE: Literal["system", "developer"] = "system"
     TOOLS: list[dict[str, Any]] | None = None
