@@ -10,8 +10,10 @@ import ollama
 from google import genai
 from google.genai import types
 
-from helpers import DLOG
-from settings import ModelDefaults, PrjEnv, PrjModels
+from .helpers import DLOG
+from .settings import ModelDefaults, PrjEnv, PrjModels
+
+__all__ = ["GeminiModel", "LocalModel", "ModelClient", "ModelResult"]
 
 
 class ModelResult(TypedDict):
@@ -53,9 +55,7 @@ class ModelClient(Protocol):
             max_output_tokens: Optional cap on generated tokens.
             stop_sequences: Optional list of stop strings.
             seed: Optional random seed for reproducibility.
-            **kwargs: Additional backend-specific options (e.g.
-
-            num_ctx``,
+            **kwargs: Additional backend-specific options (e.g., ``num_ctx``,
                 ``repeat_penalty``, ``keep_alive``, ``options`` for Ollama, or
                 ``thinking_config`` / ``response_mime_type`` for Gemini).
 

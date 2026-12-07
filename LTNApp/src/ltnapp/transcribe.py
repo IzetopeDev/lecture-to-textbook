@@ -1,13 +1,19 @@
+"""Whisper-based single-file and batch audio transcription workflow."""
+
+from __future__ import annotations
+
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import torch
 import whisper
 
-from helpers import DLOG
-from settings import PrjModels, PrjPaths, Prompts
+from .helpers import DLOG
+from .settings import PrjModels, PrjPaths, Prompts
+
+__all__ = ["batch_transcribe", "transcribe"]
 
 T = TypeVar("T")
 
@@ -26,14 +32,14 @@ def _fallback_to_cpu(
 
 
 def _load_whisper(
-     model_name: str = PrjModels.TRANSCRIPTION,
-     device: str = "cuda"
+    model_name: str = PrjModels.TRANSCRIPTION,
+    device: str = "cuda",
 ) -> whisper.model.Whisper:
-    startTime = time.perf_counter()
+    start_time = time.perf_counter()
 
     if not torch.cuda.is_available():
-       device = "cpu"
-       DLOG.warning("GPU not found! Loading on CPU!")
+        device = "cpu"
+        DLOG.warning("GPU not found! Loading on CPU!")
 
     DLOG.info(
         f"Loading Whisper model '{model_name}' on device '{device}'..."
@@ -50,7 +56,7 @@ def _load_whisper(
             context=f"loading model '{model_name}'",
         )
 
-    elapsed = time.perf_counter() - startTime
+    elapsed = time.perf_counter() - start_time
     DLOG.info(f"Model loaded in {elapsed:.2f}s on {device}")
 
     return model
@@ -59,16 +65,29 @@ def _load_whisper(
 def transcribe(
     model: whisper.model.Whisper | str,
     path_audio_file: Path,
-    path_ouput: Path | None = PrjPaths.TMP_TRANSCRIPT_CHUNKS,
-) -> dict[str, dict | Path]:
+    path_output: Path | None = PrjPaths.TMP_TRANSCRIPT_CHUNKS,
+) -> dict[str, dict[str, Any] | Path]:
+    """Transcribe a single audio file with Whisper and save the raw transcript.
 
-    startTime = time.perf_counter()
+    Automatically falls back from CUDA to CPU if GPU memory is exhausted during
+    inference.
 
-    #DLOG.debug(
-    #    f"transcribe called with model={model!r}, "
-    #    f"path_audio_file={path_audio_file!r}, "
-    #    f"path_ouput={path_ouput!r}"
-    #)
+    Args:
+        model: Loaded ``Whisper`` model instance or model name string (e.g.,
+            ``"medium.en"``) to load automatically.
+        path_audio_file: Path to the source audio file.
+        path_output: Optional output directory flag; when ``None``, prints the
+            raw Whisper result dictionary to stdout. The saved transcript file is
+            written to ``PrjPaths.TRANSCRIPTS_RAW / f"{path_audio_file.stem}.txt"``.
+
+    Returns:
+        Dictionary with ``"result"`` (raw Whisper transcription dict) and
+        ``"output_file"`` (``Path`` to the saved ``.txt`` transcript).
+
+    Raises:
+        FileNotFoundError: If ``path_audio_file`` does not exist or is not a file.
+    """
+    start_time = time.perf_counter()
 
     if not path_audio_file.is_file():
         raise FileNotFoundError(f"Audio file not found: {path_audio_file}")
@@ -94,10 +113,10 @@ def transcribe(
             model=_model,
         )
 
-    elapsed = time.perf_counter() - startTime
+    elapsed = time.perf_counter() - start_time
     DLOG.info(f"Transcription done in {elapsed:.2f}s for {path_audio_file.name}")
 
-    if path_ouput is None:
+    if path_output is None:
         try:
             print(result)
         except BrokenPipeError:
@@ -109,10 +128,10 @@ def transcribe(
         f.write(str(result["text"]))
     DLOG.info(f"Transcript successfully saved to {output_file}")
 
-    # TODO: change this into a typed dict   
+    # TODO: change this into a typed dict
     return {
         "result": result,
-        "output_file": output_file
+        "output_file": output_file,
     }
 
 
@@ -122,6 +141,20 @@ def batch_transcribe(
     input_folder: Path = PrjPaths.AUDIO_FILES,
     output_folder: Path | None = None,
 ) -> None:
+    """Transcribe all audio files in ``input_folder`` sequentially using Whisper.
+
+    Loads the default Whisper model (``PrjModels.TRANSCRIPTION``) once and
+    processes every non-hidden file in ``input_folder``. Individual file errors
+    are logged and skipped, while a missing ``ffmpeg`` binary aborts the batch.
+
+    Args:
+        input_folder: Directory containing audio recordings to transcribe.
+        output_folder: Optional ``path_output`` argument forwarded to ``transcribe``.
+
+    Raises:
+        FileNotFoundError: If ``input_folder`` does not exist, contains no files,
+            or ``ffmpeg`` is missing from ``PATH``.
+    """
     DLOG.info("Starting audio transcription workflow...")
 
     if not input_folder.exists():
