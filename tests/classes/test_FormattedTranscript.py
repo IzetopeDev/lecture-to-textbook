@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 from typing_extensions import TypedDict
 
-project_root = Path(__file__).parent.parent
+project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 
 from FormattedTranscript import FormattedTranscript
@@ -18,11 +18,11 @@ class TranscriptFile(TypedDict):
     text: str
 
 @pytest.fixture
-def gemma4_model():
+def gemma4_local_model() -> LocalModel:
     return LocalModel(verbose=True)
 
 @pytest.fixture
-def mock_model_client():
+def mock_model_client() -> ModelClient:
     mock_client = MagicMock(spec=ModelClient)
     mock_client.query.return_value = ModelResult(
         text="this is the result text",
@@ -31,7 +31,7 @@ def mock_model_client():
     return mock_client
 
 @pytest.fixture
-def test_transcript_file():
+def test_transcript_file() -> TranscriptFile:
     path = Path("tests/sources/test_audio_split_script.txt")
     text = path.read_text()
 
@@ -80,16 +80,16 @@ def test_transcript_file_save(
 
 def test_transcript_format_readable(
     test_transcript_file: TranscriptFile,
-    gemma4_model: ModelClient,
+    gemma4_local_model: ModelClient,
 ):
 
     transcript = FormattedTranscript.from_file(
         test_transcript_file["path"],
-        gemma4_model,
+        gemma4_local_model,
         keep_results=True
     )
 
-    assert isinstance(gemma4_model, LocalModel)
+    assert isinstance(gemma4_local_model, LocalModel)
 
     output_path = PrjPaths.TMP / "test_results"
     output_path.mkdir(parents=True, exist_ok=True)
@@ -99,5 +99,5 @@ def test_transcript_format_readable(
     transcript.save(output_file)
 
     assert output_path.exists()
-    assert output_path.read_text() == transcript.text
+    assert output_file.read_text() == transcript.text
     assert transcript.text != test_transcript_file["text"]
