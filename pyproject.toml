@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ltnapp"
+version = "0.1.0"
+description = "Lecture to Notes App — transcribe, clean, and format spoken lectures into readable Markdown notes."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "ffmpeg-python",
+    "google-genai",
+    "httpx",
+    "ollama",
+    "openai-whisper",
+    "python-dotenv",
+    "torch",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+ltn-transcribe = "ltnapp.transcribe:batch_transcribe"
+ltn-format = "ltnapp.formatted_transcript:main"
+ltn-clean = "ltnapp.clean_transcript:cli"
+
+[tool.setuptools.packages.find]
+where = ["LTNApp/src"]
+
+[tool.setuptools.package-data]
+ltnapp = ["py.typed"]
+
+[tool.ruff]
+src = ["LTNApp/src"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ltnapp"]
+
+[tool.pytest.ini_options]
+testpaths = ["LTNApp/tests"]
+pythonpath = ["LTNApp/src"]
+# Suppress Python 3.15 deprecation warning originating inside the third-party
+# `google-genai` SDK (`google/genai/types.py` still references `typing._UnionGenericAlias`,
+# which is unified with `types.UnionType` in Python 3.14+ and slated for removal in 3.17).
+# Remove this filter once `google-genai` drops `_UnionGenericAlias` upstream.
+filterwarnings = [
+    "ignore:'_UnionGenericAlias' is deprecated:DeprecationWarning:google\\.genai\\.types",
+]

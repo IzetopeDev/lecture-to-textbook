@@ -1,20 +1,15 @@
 import logging
-import sys
 from pathlib import Path
 from unittest.mock import patch
 
-project_root = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(project_root))
+import pytest
 
-from helpers import PrjPaths, clear_tmp
+from ltnapp.helpers import clear_tmp
+from ltnapp.settings import PrjPaths
 
 
-def test_clear_tmp_normal(tmp_path):
-    """
-    Test 1: Normal clear_tmp operation.
-    Populate a tmp directory with files and folders, then run clear_tmp.
-    Assert folders remained intact while files were removed.
-    """
+def test_clear_tmp_normal(tmp_path: Path):
+    """Normal clear_tmp operation: keep folders intact while removing top-level files."""
     mock_tmp = tmp_path / "tmp"
     mock_tmp.mkdir(parents=True, exist_ok=True)
 
@@ -58,12 +53,8 @@ def test_clear_tmp_normal(tmp_path):
         assert not file2.exists()
 
 
-def test_clear_tmp_wrong_path(tmp_path, caplog):
-    """
-    Test 2: Give the wrong path to clear_tmp.
-    Run clear_tmp on a directory outside PrjPaths.TMP.
-    Assert warning was logged and no changes occurred in wrong dir.
-    """
+def test_clear_tmp_wrong_path(tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    """Passing a directory outside PrjPaths.TMP logs a warning and leaves files untouched."""
     mock_tmp = tmp_path / "tmp"
     mock_tmp.mkdir(parents=True, exist_ok=True)
 

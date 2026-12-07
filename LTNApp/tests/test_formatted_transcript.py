@@ -1,25 +1,23 @@
-import sys
 from pathlib import Path
+from typing import TypedDict
 from unittest.mock import MagicMock
 
 import pytest
-from typing_extensions import TypedDict
 
-project_root = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(project_root))
-
-from FormattedTranscript import FormattedTranscript
-from ModelClient import LocalModel, ModelClient, ModelResult
-from settings import PrjPaths
+from ltnapp.formatted_transcript import FormattedTranscript
+from ltnapp.model_client import LocalModel, ModelClient, ModelResult
+from ltnapp.settings import PrjPaths
 
 
 class TranscriptFile(TypedDict):
     path: Path
     text: str
 
+
 @pytest.fixture
 def gemma4_local_model() -> LocalModel:
     return LocalModel(verbose=True)
+
 
 @pytest.fixture
 def mock_model_client() -> ModelClient:
@@ -30,22 +28,25 @@ def mock_model_client() -> ModelClient:
     )
     return mock_client
 
+
 @pytest.fixture
-def test_transcript_file() -> TranscriptFile:
-    path = Path("tests/sources/test_audio_split_script.txt")
+def test_transcript_file(sources_dir: Path) -> TranscriptFile:
+    path = sources_dir / "test_audio_split_script.txt"
     text = path.read_text()
 
     return TranscriptFile(
-        path = path,
-        text = text,
+        path=path,
+        text=text,
     )
+
 
 def test_transcript_from_file_default(
     test_transcript_file: TranscriptFile,
-    mock_model_client: ModelClient
+    mock_model_client: ModelClient,
 ):
-
-    obj_transcript = FormattedTranscript.from_file(test_transcript_file["path"], mock_model_client)
+    obj_transcript = FormattedTranscript.from_file(
+        test_transcript_file["path"], mock_model_client
+    )
 
     assert isinstance(obj_transcript, FormattedTranscript)
     assert obj_transcript.path == test_transcript_file["path"]
@@ -54,7 +55,6 @@ def test_transcript_from_file_default(
 
 
 def test_transcript_from_file_file_not_found(mock_model_client: ModelClient):
-
     mock_path: Path = MagicMock(spec=Path)
     mock_path.exists.return_value = False
     mock_path.is_file.return_value = False
@@ -70,7 +70,9 @@ def test_transcript_file_save(
 ):
     tmp_output_path = tmp_path / "saved_transcript.txt"
 
-    transcript = FormattedTranscript.from_file(test_transcript_file["path"], mock_model_client)
+    transcript = FormattedTranscript.from_file(
+        test_transcript_file["path"], mock_model_client
+    )
     assert isinstance(transcript, FormattedTranscript)
 
     saved_path = transcript.save(tmp_output_path)
@@ -82,11 +84,10 @@ def test_transcript_format_readable(
     test_transcript_file: TranscriptFile,
     gemma4_local_model: ModelClient,
 ):
-
     transcript = FormattedTranscript.from_file(
         test_transcript_file["path"],
         gemma4_local_model,
-        keep_results=True
+        keep_results=True,
     )
 
     assert isinstance(gemma4_local_model, LocalModel)

@@ -1,16 +1,11 @@
 import logging
-import sys
-from pathlib import Path
 
 import ollama
 import pytest
 
-project_root = Path(__file__).parent.parent.parent
-sys.path.insert(0 , str(project_root))
-
-from helpers import DLOG
-from ModelClient import LocalModel
-from settings import ModelDefaults
+from ltnapp.helpers import DLOG
+from ltnapp.model_client import LocalModel
+from ltnapp.settings import ModelDefaults
 
 
 def _is_model_loaded(client: ollama.Client, model_name: str) -> bool:
@@ -30,6 +25,7 @@ def _is_model_loaded(client: ollama.Client, model_name: str) -> bool:
 @pytest.fixture
 def default_model() -> LocalModel:
     return LocalModel(verbose=True)
+
 
 def test_default_model_init(caplog: pytest.LogCaptureFixture):
     with caplog.at_level(logging.DEBUG, logger="LTNApp"), LocalModel(verbose=True) as model:
@@ -56,9 +52,8 @@ def test_default_model_init(caplog: pytest.LogCaptureFixture):
 
 def test_default_model_query(caplog: pytest.LogCaptureFixture, default_model: LocalModel):
     with caplog.at_level(logging.DEBUG, logger="LTNApp"):
-
         result = default_model.query(
-            "return: \"this is a successful query: \" and add any greeting message of your choice with a joke"
+            'return: "this is a successful query: " and add any greeting message of your choice with a joke'
         )
 
         stripped_result = result["text"].strip().lower()
@@ -89,8 +84,3 @@ def test_default_model_unload(caplog: pytest.LogCaptureFixture, default_model: L
         assert not _is_model_loaded(default_model._client, default_model.model_name), (
             f"Expected '{default_model.model_name}' to be evicted from VRAM/RAM after unload()."
         )
-
-# def test_pull_default_if_not_found(caplog, default_model):
-# 
-# def test_fallback_to_cpu_integrated_graphics():
-# 

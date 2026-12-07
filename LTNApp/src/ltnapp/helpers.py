@@ -1,3 +1,7 @@
+"""Logging setup and filesystem/audio utility helpers for LTNApp."""
+
+from __future__ import annotations
+
 import logging
 import math
 import sys
@@ -7,7 +11,9 @@ from typing import Any
 
 import ffmpeg
 
-from settings import PrjPaths
+from .settings import PrjPaths
+
+__all__ = ["DLOG", "clear_tmp", "split_audio", "write_to_file"]
 
 # SUGGEST:
 # implement multiple loggers for granularity with DLOG as parent
@@ -41,31 +47,44 @@ PrjPaths.LOGS.mkdir(parents=True, exist_ok=True)
 
 if not DLOG.handlers:
     # TODO(once stable): change "a" to "w" to prevent over-accumulation of logs.
-    _fileHandler = logging.FileHandler((PrjPaths.LOGS / Path("debug.log")), "a", "utf-8", errors="backslashreplace")
-    _fileHandler.setFormatter(_formatter)
-    _fileHandler.setLevel(_log_level)
+    _file_handler = logging.FileHandler(
+        PrjPaths.LOGS / Path("debug.log"),
+        "a",
+        "utf-8",
+        errors="backslashreplace",
+    )
+    _file_handler.setFormatter(_formatter)
+    _file_handler.setLevel(_log_level)
 
-    _streamHandler = _ConsoleStreamHandler()
-    _streamHandler.setFormatter(_formatter)
-    _streamHandler.setLevel(logging.INFO) # NOTE: Decided that console logs should be more minimal, and should not like clog up the logs...
+    _stream_handler = _ConsoleStreamHandler()
+    _stream_handler.setFormatter(_formatter)
+    _stream_handler.setLevel(logging.INFO)  # NOTE: Decided that console logs should be more minimal, and should not like clog up the logs...
 
-    DLOG.addHandler(_fileHandler)
-    DLOG.addHandler(_streamHandler)
+    DLOG.addHandler(_file_handler)
+    DLOG.addHandler(_stream_handler)
 
 DLOG.setLevel(_log_level)
 
 
 def clear_tmp(
-    dir: Path = PrjPaths.TMP
+    target_dir: Path = PrjPaths.TMP,
 ) -> None:
-    if not dir.is_relative_to(PrjPaths.TMP):
-        DLOG.warning(f"Unable to clear tmp folder. Invalid path passed: {dir!s}. Operation Skipped")
+    """Delete top-level files and symlinks inside a directory under ``PrjPaths.TMP``.
+
+    Subdirectories and nested files are preserved. If ``target_dir`` is not
+    relative to ``PrjPaths.TMP``, a warning is logged and no files are removed.
+
+    Args:
+        target_dir: Directory inside ``PrjPaths.TMP`` whose top-level files should be removed.
+    """
+    if not target_dir.is_relative_to(PrjPaths.TMP):
+        DLOG.warning(f"Unable to clear tmp folder. Invalid path passed: {target_dir!s}. Operation Skipped")
         return
 
-    DLOG.info(f"clearing {dir}")
+    DLOG.info(f"clearing {target_dir}")
 
     count = 0
-    for child in dir.iterdir():
+    for child in target_dir.iterdir():
         if child.is_file() or child.is_symlink():
             child.unlink()
             DLOG.debug(f"Cleared {child}")
@@ -79,18 +98,19 @@ def split_audio(
     chunk_length: int = 20,
     path_output: Path = PrjPaths.TMP_AUDIO_CHUNKS,
 ) -> list[Path]:
-    """
-    Split an audio file into chunks of a specified length.
+    """Split an audio file into chunks of a specified length.
+
     Args:
-        pathAudioFile (Path): path to audio file
-        chunkLength (int): chunkLength in minutes.
+        path_audio_file: Path to the source audio file.
+        chunk_length: Chunk length in minutes.
+        path_output: Destination directory for generated audio chunks.
 
     Returns:
-        list[Path]: list of paths to audio chunks
+        List of paths to the created audio chunks.
 
     Raises:
-        FileNotFoundError: if audio file not found
-        Exception: if any other exception occurs
+        FileNotFoundError: If the source audio file does not exist.
+        Exception: If FFmpeg probing or splitting fails.
     """
 
     DLOG.info(f"Splitting audio file: {path_audio_file} (chunk length: {chunk_length} min)")
@@ -109,30 +129,30 @@ def split_audio(
         DLOG.exception(f"Uncaught exception during FFmpeg probe for {path_audio_file}")
         raise
 
-    duration = float(probe['format']['duration'])
-    ext = str(probe['streams'][0]['codec_name'])
+    duration = float(probe["format"]["duration"])
+    ext = str(probe["streams"][0]["codec_name"])
 
     DLOG.info(f"Audio file probed: duration={duration:.2f}s, format/codec={ext}")
 
     try:
-        chunks = []
-        ranges = list(range(0, math.ceil(duration), int(chunk_length * 60))) #NOTE: hardcoded conversion to minutes!
+        chunks: list[Path] = []
+        ranges = list(range(0, math.ceil(duration), int(chunk_length * 60)))  # NOTE: hardcoded conversion to minutes!
         total_chunks = len(ranges)
         DLOG.info(f"Splitting into {total_chunks} chunk(s)...")
 
         clear_tmp(PrjPaths.TMP_AUDIO_CHUNKS)
 
         for i, start in enumerate(ranges):
-            outputFile = PrjPaths.TMP_AUDIO_CHUNKS / f"chunk{i}.{ext}"
+            output_file = PrjPaths.TMP_AUDIO_CHUNKS / f"chunk{i}.{ext}"
             (
                 ffmpeg
-                .input(str(path_audio_file), ss=start, t=chunk_length * 60) #NOTE: hardcoded conversion to minutes!
-                .output(str(outputFile))
+                .input(str(path_audio_file), ss=start, t=chunk_length * 60)  # NOTE: hardcoded conversion to minutes!
+                .output(str(output_file))
                 .overwrite_output()
                 .run(quiet=True)
             )
-            DLOG.info(f"Created audio chunk [{i+1}/{total_chunks}]: {outputFile}")
-            chunks.append(outputFile)
+            DLOG.info(f"Created audio chunk [{i + 1}/{total_chunks}]: {output_file}")
+            chunks.append(output_file)
 
         DLOG.info(f"Successfully split audio file '{path_audio_file.name}' into {len(chunks)} chunk(s)")
     except Exception:
@@ -140,52 +160,51 @@ def split_audio(
         raise
 
     return chunks
-    
+
 
 def write_to_file(
     text: str,
-    destintation: Path,
+    destination: Path,
     qualifier: Any | None = None,
     filetype: str = ".txt",
     overwrite: bool = False,
 ) -> Path:
-    """
-    Writes a string to a file.
+    """Write a string to a file inside destination.
 
     Args:
-        text (str): The text to write.
-        destintation (Path): The directory where the file will be saved.
-        qualifier (Any | None): An optional qualifier to append to the filename.
-        filetype (str): The file extension.
-        overwrite (bool): Whether to overwrite the file
+        text: The text to write.
+        destination: The directory where the file will be saved.
+        qualifier: Optional qualifier appended to the output filename.
+        filetype: File extension for the output file.
+        overwrite: Whether to overwrite an existing file instead of appending.
 
     Returns:
-        Path: The path to the written file.
+        Path to the written file.
 
     Raises:
         OSError: If an error occurs while writing the file.
     """
 
-    StartTime: float = time.perf_counter()
+    start_time: float = time.perf_counter()
 
     try:
-        destintation.mkdir(parents=True, exist_ok=True)
+        destination.mkdir(parents=True, exist_ok=True)
 
-        Suffix = f"-{qualifier}" if qualifier is not None else ""
-        FinalFilePath = destintation / f"output{Suffix}{filetype}"
+        suffix = f"-{qualifier}" if qualifier is not None else ""
+        final_file_path = destination / f"output{suffix}{filetype}"
 
-        DLOG.info(f"Writing file: {FinalFilePath}")
+        DLOG.info(f"Writing file: {final_file_path}")
 
         with open(
-            FinalFilePath,
+            final_file_path,
             "w" if overwrite else "a",
             encoding="utf-8",
         ) as file:
             file.write(text)
 
-        elapsed = time.perf_counter() - StartTime
-        DLOG.info(f"Done in {elapsed:.2f}s: {FinalFilePath}")
-        return FinalFilePath
+        elapsed = time.perf_counter() - start_time
+        DLOG.info(f"Done in {elapsed:.2f}s: {final_file_path}")
+        return final_file_path
 
     except OSError:
         DLOG.exception(f"Failed writing output file for qualifier={qualifier}")

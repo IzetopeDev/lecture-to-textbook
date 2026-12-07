@@ -10,9 +10,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from helpers import DLOG
-from ModelClient import ModelClient, ModelResult, _load_model
-from settings import FormatPrompts, PrjPaths
+from .helpers import DLOG
+from .model_client import ModelClient, ModelResult, _load_model
+from .settings import PrjPaths, Prompts
+
+__all__ = ["FormattedTranscript", "TranscriptFormat", "main"]
 
 
 class TranscriptFormat(StrEnum):
@@ -182,7 +184,7 @@ class FormattedTranscript:
         DLOG.info(f"Applying '{fmt}' to {self.path.name}...")
         result = self.model.query(
             job_prompt + self.text,
-            sysprompt=FormatPrompts.SYSTEM,
+            sysprompt=Prompts.SYSTEM,
             **query_kwargs,
         )
         return self._with_result(result["text"], result, fmt)
@@ -219,7 +221,7 @@ class FormattedTranscript:
             New Transcript with TranscriptFormat.READABLE applied.
         """
         return self._query_transform(
-            FormatPrompts.READABLE.prompt,
+            Prompts.READABLE.prompt,
             TranscriptFormat.READABLE,
             **query_kwargs,
         )
@@ -237,7 +239,7 @@ class FormattedTranscript:
         """
         current = self._ensure_formats(TranscriptFormat.READABLE)
         return current._query_transform(
-            FormatPrompts.OBSIDIAN.prompt,
+            Prompts.OBSIDIAN.prompt,
             TranscriptFormat.OBSIDIAN,
             **query_kwargs,
         )
@@ -258,12 +260,12 @@ class FormattedTranscript:
             ValueError: If the model output does not contain the expected section separator.
         """
         current = self._ensure_formats(TranscriptFormat.READABLE)
-        spec = FormatPrompts.REFERENCE
+        spec = Prompts.REFERENCE
 
         DLOG.info(f"Applying '{TranscriptFormat.REFERENCE}' to {current.path.name}...")
         result = current.model.query(
             spec.prompt + current.text,
-            sysprompt=FormatPrompts.SYSTEM,
+            sysprompt=Prompts.SYSTEM,
             **query_kwargs,
         )
 
@@ -310,7 +312,7 @@ class FormattedTranscript:
         """
         current = self._ensure_formats(TranscriptFormat.READABLE)
         return current._query_transform(
-            FormatPrompts.HEADERS.prompt,
+            Prompts.HEADERS.prompt,
             TranscriptFormat.HEADERS,
             **query_kwargs,
         )
@@ -332,12 +334,12 @@ class FormattedTranscript:
             TranscriptFormat.HEADERS,
             TranscriptFormat.OBSIDIAN,
         )
-        spec = FormatPrompts.LECTURE_NOTES
+        spec = Prompts.LECTURE_NOTES
 
         DLOG.info(f"Applying '{TranscriptFormat.LECTURE_NOTES}' to {current.path.name}...")
         result = current.model.query(
             spec.prompt + current.text,
-            sysprompt=FormatPrompts.SYSTEM,
+            sysprompt=Prompts.SYSTEM,
             **query_kwargs,
         )
 

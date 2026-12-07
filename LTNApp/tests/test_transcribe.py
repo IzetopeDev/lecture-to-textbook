@@ -1,21 +1,16 @@
-import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 import torch
 
-# Add project root to Python path
-project_root = Path(__file__).parent.parent
-if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
-
-import transcribe
-from settings import PrjModels, PrjPaths
+from ltnapp import transcribe
+from ltnapp.settings import PrjModels, PrjPaths
 
 # =====================================================================
 # Tests: Model Loading & CPU Fallback
 # =====================================================================
+
 
 def test_load_whisper_cuda_fallback():
     """Verify that if CUDA loading fails with a RuntimeError, it falls back to CPU."""
@@ -41,6 +36,7 @@ def test_load_whisper_invalid_model():
 # Tests: Single Audio Transcription
 # =====================================================================
 
+
 def test_transcribe_missing_audio_file():
     """Verify that passing a non-existent audio file raises FileNotFoundError."""
     mock_model = MagicMock()
@@ -50,7 +46,7 @@ def test_transcribe_missing_audio_file():
         transcribe.transcribe(mock_model, missing_file)
 
 
-def test_transcribe_success(tmp_path):
+def test_transcribe_success(tmp_path: Path):
     """Verify that transcribe creates the output file and returns the expected dictionary."""
     mock_audio = tmp_path / "sample.mp3"
     mock_audio.write_bytes(b"dummy audio content")
@@ -74,7 +70,7 @@ def test_transcribe_success(tmp_path):
         assert saved_text == "Hello world from Whisper"
 
 
-def test_transcribe_cuda_oom_fallback(tmp_path):
+def test_transcribe_cuda_oom_fallback(tmp_path: Path):
     """Verify that if CUDA runs out of memory during transcribe(), it falls back to CPU."""
     mock_audio = tmp_path / "speech.mp3"
     mock_audio.write_bytes(b"dummy audio content")
@@ -105,14 +101,15 @@ def test_transcribe_cuda_oom_fallback(tmp_path):
 # Tests: Batch Transcription
 # =====================================================================
 
-def test_batch_transcribe_folder_not_found(tmp_path):
+
+def test_batch_transcribe_folder_not_found(tmp_path: Path):
     """Verify that batch_transcribe raises FileNotFoundError if input folder does not exist."""
     non_existent = tmp_path / "missing_folder"
     with pytest.raises(FileNotFoundError):
         transcribe.batch_transcribe(non_existent)
 
 
-def test_batch_transcribe_empty_folder(tmp_path):
+def test_batch_transcribe_empty_folder(tmp_path: Path):
     """Verify that batch_transcribe raises FileNotFoundError if input folder has no recordings."""
     empty_folder = tmp_path / "empty_audio"
     empty_folder.mkdir()
@@ -121,11 +118,8 @@ def test_batch_transcribe_empty_folder(tmp_path):
         transcribe.batch_transcribe(empty_folder)
 
 
-def test_batch_transcribe_skips_failed_file_and_continues(tmp_path):
-    """
-    Verify that if one file encounters a processing error,
-    it is logged/skipped and remaining recordings are still processed.
-    """
+def test_batch_transcribe_skips_failed_file_and_continues(tmp_path: Path):
+    """Verify that if one file encounters a processing error, remaining recordings still process."""
     audio_dir = tmp_path / "audio"
     audio_dir.mkdir()
 
@@ -135,7 +129,10 @@ def test_batch_transcribe_skips_failed_file_and_continues(tmp_path):
     file_2 = audio_dir / "good_recording.mp3"
     file_2.write_bytes(b"good")
 
-    with patch("transcribe._load_whisper") as mock_load, patch("transcribe.transcribe") as mock_transcribe:
+    with (
+        patch("ltnapp.transcribe._load_whisper") as mock_load,
+        patch("ltnapp.transcribe.transcribe") as mock_transcribe,
+    ):
         mock_load.return_value = MagicMock()
 
         # file_1 fails with corrupt audio; file_2 succeeds
@@ -150,21 +147,26 @@ def test_batch_transcribe_skips_failed_file_and_continues(tmp_path):
         assert mock_transcribe.call_count == 2
 
 
-def test_batch_transcribe_ffmpeg_missing_aborts(tmp_path):
+def test_batch_transcribe_ffmpeg_missing_aborts(tmp_path: Path):
     """Verify that if ffmpeg is missing from PATH, batch_transcribe immediately aborts."""
     audio_dir = tmp_path / "audio"
     audio_dir.mkdir()
     (audio_dir / "audio.mp3").write_bytes(b"data")
 
-    with patch("transcribe._load_whisper") as mock_load, patch("transcribe.transcribe") as mock_transcribe:
+    with (
+        patch("ltnapp.transcribe._load_whisper") as mock_load,
+        patch("ltnapp.transcribe.transcribe") as mock_transcribe,
+    ):
         mock_load.return_value = MagicMock()
-        mock_transcribe.side_effect = FileNotFoundError("[Errno 2] No such file or directory: 'ffmpeg'")
+        mock_transcribe.side_effect = FileNotFoundError(
+            "[Errno 2] No such file or directory: 'ffmpeg'"
+        )
 
         with pytest.raises(FileNotFoundError, match="ffmpeg"):
             transcribe.batch_transcribe(audio_dir)
 
 
-def test_batch_transcribe_integration(tmp_path):
+def test_batch_transcribe_integration(tmp_path: Path):
     """End-to-end integration test verifying file outputs match recording stem names."""
     audio_dir = tmp_path / "audio"
     audio_dir.mkdir()
@@ -178,7 +180,7 @@ def test_batch_transcribe_integration(tmp_path):
     mock_model.transcribe.return_value = {"text": "Integrated transcript text"}
 
     with (
-        patch("transcribe._load_whisper", return_value=mock_model),
+        patch("ltnapp.transcribe._load_whisper", return_value=mock_model),
         patch.object(PrjPaths, "TRANSCRIPTS_RAW", transcripts_dir),
     ):
         transcribe.batch_transcribe(audio_dir)
@@ -194,28 +196,27 @@ def test_batch_transcribe_integration(tmp_path):
 
 # Full tests
 
-
-def test_transcribe_sample_lecture(capsys):
-    path_audio_file = Path("./tests/sources/1 of 20 Marketing Basics Myles Bassell.mp3")
+"""
+def test_transcribe_sample_lecture(capsys: pytest.CaptureFixture[str], sources_dir: Path):
+    path_audio_file = sources_dir / "1 of 20 Marketing Basics Myles Bassell.mp3"
     path_output = PrjPaths.TMP_TRANSCRIPT_CHUNKS
 
     result = transcribe.transcribe(
         PrjModels.TRANSCRIPTION,
         path_audio_file,
-        path_output
+        path_output,
     )
 
     # assert #compare result to benchmark transcript and ensure quality is within range.
 
-    # ignoring error for now, because as of 2026-12-01 it's a Path for sure. 
-    result_output_file: Path = result["output_file"] # type: ignore
-    result_text: str = result["result"]["text"] #type: ignore
+    # ignoring error for now, because as of 2026-12-01 it's a Path for sure.
+    result_output_file: Path = result["output_file"]  # type: ignore
+    result_text: str = result["result"]["text"]  # type: ignore
 
-    assert result_output_file.exists()  
-    assert result_output_file.parent == path_output 
+    assert result_output_file.exists()
+    assert result_output_file.parent == path_output
     assert result_output_file.read_text() == result_text
 
     captured = capsys.readouterr()
     assert captured.out.strip() == result_text.strip()
-
-    
+"""

@@ -1,0 +1,6 @@
+{
+  "typeCheckingMode": "standard",
+  "extraPaths": [
+    "LTNApp/src"
+  ]
+}
