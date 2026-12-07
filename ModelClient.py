@@ -53,7 +53,9 @@ class ModelClient(Protocol):
             max_output_tokens: Optional cap on generated tokens.
             stop_sequences: Optional list of stop strings.
             seed: Optional random seed for reproducibility.
-            **kwargs: Additional backend-specific options (e.g. ``num_ctx``,
+            **kwargs: Additional backend-specific options (e.g.
+
+            num_ctx``,
                 ``repeat_penalty``, ``keep_alive``, ``options`` for Ollama, or
                 ``thinking_config`` / ``response_mime_type`` for Gemini).
 
@@ -150,15 +152,22 @@ class LocalModel:
     while still exposing full runtime granularity via ``options`` (``num_ctx``,
     ``temperature``, ``top_p``, ``top_k``, ``repeat_penalty``, ``num_predict``,
     ``stop``, ``seed``, etc.).
+
+    Attributes:
+        model_name: Ollama model tag/name sent on each request.
+        host: Normalized Ollama server base URL (e.g. ``"http://localhost:11434"``).
+
+    Methods:
+        query(...): Send a chat completion request and return a ``ModelResult``.
+        unload(): Immediately evict the model from Ollama GPU/RAM (``keep_alive=0``).
+        close(): Alias for ``unload()``, also invoked automatically on ``with`` exit.
     """
 
     def __init__(
         self,
-        model_or_host: str | None = None,
-        *,
         model: str = ModelDefaults.MODEL,
-        host: str | None = None,
-        localhost_url: str | None = None,
+        *,
+        host: str = ModelDefaults.LOCALHOST_URL,
         num_ctx: int = ModelDefaults.NUM_CTX,
         temperature: float = ModelDefaults.TEMPERATURE,
         top_p: float = ModelDefaults.TOP_P,
@@ -176,11 +185,8 @@ class LocalModel:
         """Initialize an Ollama-backed local model client.
 
         Args:
-            model_or_host: Optional positional Ollama model name (e.g. ``"gemma4:e4b"``)
-                or server host URL (e.g. ``"http://localhost:11434"``).
             model: Ollama model tag/name (defaults to ``ModelDefaults.MODEL``).
             host: Ollama server URL (defaults to ``ModelDefaults.LOCALHOST_URL``).
-            localhost_url: Backwards-compatible alias for ``host``.
             num_ctx: Default context window size in tokens.
             temperature: Default sampling temperature.
             top_p: Default nucleus sampling probability threshold.
@@ -197,20 +203,8 @@ class LocalModel:
             **default_options: Additional default Ollama ``options`` keys (e.g. ``min_p``,
                 ``presence_penalty``, ``frequency_penalty``, ``num_gpu``, ``num_thread``).
         """
-        raw_host = host if host is not None else localhost_url
-
-        if model_or_host is not None:
-            if self._looks_like_url(model_or_host):
-                if raw_host is None:
-                    raw_host = model_or_host
-                self.model_name = model
-            else:
-                self.model_name = model_or_host
-        else:
-            self.model_name = model
-
-        self.host: str = self._normalize_url(raw_host or ModelDefaults.LOCALHOST_URL)
-        self.localhost_url: str = self.host
+        self.model_name = model
+        self.host = host.strip().rstrip("/")
         self._timeout = timeout
         self._verbose = verbose
         self._keep_alive = keep_alive
@@ -231,27 +225,55 @@ class LocalModel:
         if seed is not None:
             self._default_options["seed"] = seed
 
-        self._client = ollama.Client(host=self.host, timeout=self._timeout)
+        self._client = self._init_client()
         DLOG.info(
             f"Configured Ollama LocalModel '{self.model_name}' at '{self.host}' "
             f"(num_ctx={num_ctx})."
         )
 
-    @staticmethod
-    def _looks_like_url(value: str) -> bool:
-        stripped = value.strip().lower()
-        return stripped.startswith(("http://", "https://", "http:", "https:", "localhost"))
+    def _init_client(self) -> ollama.Client:
+        client = ollama.Client(host=self.host, timeout=self._timeout)
+        try:
+            client.show(self.model_name)
+        except ollama.ResponseError as exc:
+            if exc.status_code != 404:
+                raise
+            DLOG.info(
+                f"Ollama model '{self.model_name}' not found locally (HTTP 404). Pulling..."
+            )
+            pull_client = ollama.Client(host=self.host, timeout=None)
+            last_status: str | None = None
+            last_pct_bucket = -1
+            for progress in pull_client.pull(self.model_name, stream=True):
+                if not self._verbose:
+                    continue
 
-    @staticmethod
-    def _normalize_url(url: str) -> str:
-        cleaned = url.strip().rstrip("/")
-        if cleaned.startswith("http:") and not cleaned.startswith("http://"):
-            cleaned = f"http://{cleaned[5:].lstrip('/')}"
-        elif cleaned.startswith("https:") and not cleaned.startswith("https://"):
-            cleaned = f"https://{cleaned[6:].lstrip('/')}"
-        elif not cleaned.startswith(("http://", "https://")):
-            cleaned = f"http://{cleaned}"
-        return cleaned
+                is_dict = isinstance(progress, dict)
+                status = progress.get("status") if is_dict else getattr(progress, "status", None)
+                total = progress.get("total") if is_dict else getattr(progress, "total", None)
+                completed = (
+                    progress.get("completed") if is_dict else getattr(progress, "completed", None)
+                )
+
+                if status != last_status:
+                    last_status = status
+                    last_pct_bucket = -1
+                    if status and not total:
+                        DLOG.info(f"Pulling '{self.model_name}': {status}")
+
+                if total and completed is not None:
+                    pct = int((completed / total) * 100)
+                    pct_bucket = pct // 2
+                    if pct_bucket > last_pct_bucket:
+                        last_pct_bucket = pct_bucket
+                        completed_mb = completed / (1024 * 1024)
+                        total_mb = total / (1024 * 1024)
+                        DLOG.info(
+                            f"Pulling '{self.model_name}' ({status}): "
+                            f"{pct}% ({completed_mb:.1f}/{total_mb:.1f} MB)"
+                        )
+            client = ollama.Client(host=self.host, timeout=self._timeout)
+        return client
 
     @staticmethod
     def _build_messages(
@@ -291,7 +313,7 @@ class LocalModel:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        self.close()
+        self.unload()
 
     def query(
         self,
@@ -401,6 +423,7 @@ class LocalModel:
                 f"Querying Ollama model='{self.model_name}' think={eff_think} "
                 f"options={resolved_options}"
             )
+            DLOG.debug(f"Ollama request messages ({len(chat_messages)}): {chat_messages}")
         else:
             DLOG.debug(
                 f"Querying Ollama model='{self.model_name}' think={eff_think} "
@@ -426,10 +449,14 @@ class LocalModel:
         message = getattr(response, "message", None)
         if message is not None:
             content = getattr(message, "content", None) or ""
+            thinking = getattr(message, "thinking", None) or ""
         elif isinstance(response, dict):
-            content = (response.get("message") or {}).get("content") or ""
+            msg_dict = response.get("message") or {}
+            content = msg_dict.get("content") or ""
+            thinking = msg_dict.get("thinking") or ""
         else:
             content = ""
+            thinking = ""
 
         text = content.strip()
         if not text:
@@ -448,6 +475,10 @@ class LocalModel:
                 f"Ollama response: prompt_tokens={prompt_tokens}, "
                 f"output_tokens={eval_tokens}, speed={tok_s}"
             )
+            DLOG.debug(f"Ollama raw response: {response}")
+            if thinking:
+                DLOG.debug(f"Ollama response thinking: {thinking}")
+            DLOG.debug(f"Ollama response text ({len(text)} chars): {text}")
 
         return {"text": text, "raw": response}
 
