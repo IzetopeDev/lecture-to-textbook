@@ -83,7 +83,7 @@ graph TD
 
 1. **Audio Splitting (optional helper):** `split_audio()` probes audio duration/codec via `ffmpeg.probe`, clears `PrjPaths.TMP_AUDIO_CHUNKS`, and writes fixed-length segments (`chunk0.<codec>`, `chunk1.<codec>`, ...).
 2. **Speech-to-Text (`ltn-transcribe`):** `batch_transcribe()` loads the Whisper model (`PrjModels.TRANSCRIPTION`, default `medium.en`) once and transcribes every file in `input-output/audio files/` to `input-output/transcripts/<stem>.txt`.
-3. **Chunk Cleaning (`ltn-clean`):** `clean_transcript` reads sorted chunk files from `input-output/chunks/`, prompts Gemini concurrently (`PrjModels.CLEAN_TRANSCRIPT`), and writes cleaned files to `input-output/outputs/`.
+3. **Chunk Cleaning (`ltn-clean`):** `clean_transcript` reads sorted chunk files from `input-output/chunks/`, prompts Gemini concurrently (`PrjModels.CLEAN_TRANSCRIPT_API`), and writes cleaned files to `input-output/outputs/`.
 4. **Structured Note Formatting (`ltn-format`):** `formatted_transcript.main()` loads a raw transcript, runs `readable_format()` once, and branches it into two saved Markdown artifacts in `input-output/outputs/`:
    - `<YYYY-MM-DD> reference transcript.md` (`readable` → `reference`, inserting bold thought-bubble headings before topic-shift anchor sentences).
    - `<YYYY-MM-DD> lecture notes.md` (`readable` → `headers` → `obsidian` → `lecture_notes`, wrapping textbook-structured notes with `TL;DR`, `Must Knows`, `Actionables`, and `Footnotes`).
@@ -138,7 +138,7 @@ python -m ltnapp.clean_transcript
 
 Top-level symbols exported from `ltnapp` (`__all__`):
 - **Formatting:** `FormattedTranscript`, `TranscriptFormat`
-- **Model Clients:** `ModelClient`, `ModelResult`, `GeminiModel`, `LocalModel`
+- **Model Clients:** `ModelClient`, `ModelResult`, `GeminiModel`, `LocalModel`, `load_model`
 - **Helpers & Logging:** `DLOG`, `clear_tmp`, `split_audio`, `write_to_file`
 - **Settings:** `PrjEnv`, `PrjPaths`, `PrjModels`, `ModelDefaults`, `Prompts`
 

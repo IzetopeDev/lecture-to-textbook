@@ -5,7 +5,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from ltnapp.formatted_transcript import FormattedTranscript
-from ltnapp.model_client import LocalModel, ModelClient, ModelResult
+from ltnapp.model_client import LocalModel, ModelClient
+from ltnapp.model_resource import ModelResult
 from ltnapp.settings import PrjPaths
 
 

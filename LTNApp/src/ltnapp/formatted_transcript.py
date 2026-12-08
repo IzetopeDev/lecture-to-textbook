@@ -11,8 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from .helpers import DLOG
-from .model_client import ModelClient, ModelResult, _load_model
-from .settings import PrjPaths, Prompts
+from .model_client import ModelClient, load_model
+from .model_resource import ModelResult
+from .settings import PrjPaths, PrjPrompts
 
 __all__ = ["FormattedTranscript", "TranscriptFormat", "main"]
 
@@ -118,9 +119,9 @@ class FormattedTranscript:
         DLOG.info(f"Reading transcript from {path}")
         if not path.is_file():
             raise FileNotFoundError(f"Transcript file not found: {path}")
-            
+
         text = path.read_text(encoding="utf-8")
-        
+
         return cls(path=path, text=text, model=model, keep_results=keep_results)
 
     def save(self, output_path: Path) -> Path:
@@ -132,10 +133,10 @@ class FormattedTranscript:
         Returns:
             The path where the file was written.
         """
-        
+
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(self.text, encoding="utf-8")
-        
+
         DLOG.info(f"Saved formatted transcript ({', '.join(self.formats) or 'raw'}) to {output_path}")
         return output_path
 
@@ -184,7 +185,7 @@ class FormattedTranscript:
         DLOG.info(f"Applying '{fmt}' to {self.path.name}...")
         result = self.model.query(
             job_prompt + self.text,
-            sysprompt=Prompts.SYSTEM,
+            sysprompt=PrjPrompts.SYSTEM,
             **query_kwargs,
         )
         return self._with_result(result["text"], result, fmt)
@@ -221,7 +222,7 @@ class FormattedTranscript:
             New Transcript with TranscriptFormat.READABLE applied.
         """
         return self._query_transform(
-            Prompts.READABLE.prompt,
+            PrjPrompts.READABLE.prompt,
             TranscriptFormat.READABLE,
             **query_kwargs,
         )
@@ -239,7 +240,7 @@ class FormattedTranscript:
         """
         current = self._ensure_formats(TranscriptFormat.READABLE)
         return current._query_transform(
-            Prompts.OBSIDIAN.prompt,
+            PrjPrompts.OBSIDIAN.prompt,
             TranscriptFormat.OBSIDIAN,
             **query_kwargs,
         )
@@ -260,12 +261,12 @@ class FormattedTranscript:
             ValueError: If the model output does not contain the expected section separator.
         """
         current = self._ensure_formats(TranscriptFormat.READABLE)
-        spec = Prompts.REFERENCE
+        spec = PrjPrompts.REFERENCE
 
         DLOG.info(f"Applying '{TranscriptFormat.REFERENCE}' to {current.path.name}...")
         result = current.model.query(
             spec.prompt + current.text,
-            sysprompt=Prompts.SYSTEM,
+            sysprompt=PrjPrompts.SYSTEM,
             **query_kwargs,
         )
 
@@ -312,7 +313,7 @@ class FormattedTranscript:
         """
         current = self._ensure_formats(TranscriptFormat.READABLE)
         return current._query_transform(
-            Prompts.HEADERS.prompt,
+            PrjPrompts.HEADERS.prompt,
             TranscriptFormat.HEADERS,
             **query_kwargs,
         )
@@ -334,12 +335,12 @@ class FormattedTranscript:
             TranscriptFormat.HEADERS,
             TranscriptFormat.OBSIDIAN,
         )
-        spec = Prompts.LECTURE_NOTES
+        spec = PrjPrompts.LECTURE_NOTES
 
         DLOG.info(f"Applying '{TranscriptFormat.LECTURE_NOTES}' to {current.path.name}...")
         result = current.model.query(
             spec.prompt + current.text,
-            sysprompt=Prompts.SYSTEM,
+            sysprompt=PrjPrompts.SYSTEM,
             **query_kwargs,
         )
 
@@ -385,7 +386,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    model = _load_model()
+    model = load_model()
     path_transcript = _resolve_transcript_path(args.filename)
     transcript = FormattedTranscript.from_file(path_transcript, model)
 

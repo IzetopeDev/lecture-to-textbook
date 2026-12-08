@@ -11,7 +11,7 @@ import torch
 import whisper
 
 from .helpers import DLOG
-from .settings import PrjModels, PrjPaths, Prompts
+from .settings import PrjModels, PrjPaths, PrjPrompts
 
 __all__ = ["batch_transcribe", "transcribe"]
 
@@ -100,14 +100,14 @@ def transcribe(
         result = _model.transcribe(
             str(path_audio_file),
             verbose=False,
-            initial_prompt=Prompts.WHISPER_INITIAL_PROMPT,
+            initial_prompt=PrjPrompts.WHISPER_INITIAL_PROMPT,
         )
     except torch.cuda.OutOfMemoryError:
         result = _fallback_to_cpu(
             lambda: _model.transcribe(
                 str(path_audio_file),
                 verbose=False,
-                initial_prompt=Prompts.WHISPER_INITIAL_PROMPT,
+                initial_prompt=PrjPrompts.WHISPER_INITIAL_PROMPT,
             ),
             context=f"transcribing {path_audio_file.name}",
             model=_model,

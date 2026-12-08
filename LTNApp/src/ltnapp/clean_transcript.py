@@ -12,7 +12,7 @@ from google.genai._gaos.types.interactions import Interaction
 from google.genai._gaos.utils.eventstreaming import AsyncStream
 
 from .helpers import DLOG, write_to_file
-from .settings import PrjEnv, PrjModels, PrjPaths, Prompts
+from .settings import PrjEnv, PrjModels, PrjPaths, PrjPrompts
 
 __all__ = [
     "cli",
@@ -185,14 +185,14 @@ async def main() -> None:
         DLOG.info(
             f"Client initialized successfully. "
             f"Chunks to process ({len(chunk_files)}): {chunk_names}\n"
-            f"PROMPT:\n===start===\n{Prompts.CLEAN_TRANSCRIPT}\n===end===\n"
+            f"PROMPT:\n===start===\n{PrjPrompts.CLEAN_TRANSCRIPT}\n===end===\n"
         )
     except Exception as e:
         DLOG.exception(f"Startup validation failed: {e}")
         return
 
     DLOG.info(
-        f"Prompting model '{PrjModels.CLEAN_TRANSCRIPT}' for {len(chunk_files)} chunk(s)..."
+        f"Prompting model '{PrjModels.CLEAN_TRANSCRIPT_API}' for {len(chunk_files)} chunk(s)..."
     )
 
     tasks = []
@@ -201,8 +201,8 @@ async def main() -> None:
             chunk_text = read_chunk_file(chunk_path)
             tasks.append(
                 prompt_model(
-                    Prompts.CLEAN_TRANSCRIPT + chunk_text,
-                    PrjModels.CLEAN_TRANSCRIPT,
+                    PrjPrompts.CLEAN_TRANSCRIPT + chunk_text,
+                    PrjModels.CLEAN_TRANSCRIPT_API,
                     count,
                 )
             )
