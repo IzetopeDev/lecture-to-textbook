@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import sys
 import time
 from pathlib import Path
@@ -13,7 +14,14 @@ import ffmpeg
 
 from .settings import PrjPaths
 
-__all__ = ["DLOG", "clear_tmp", "split_audio", "write_to_file"]
+__all__ = [
+    "DLOG",
+    "clear_tmp",
+    "find_sentence_pos",
+    "split_audio",
+    "split_bullet_items",
+    "write_to_file",
+]
 
 # SUGGEST:
 # implement multiple loggers for granularity with DLOG as parent
@@ -209,3 +217,49 @@ def write_to_file(
     except OSError:
         DLOG.exception(f"Failed writing output file for qualifier={qualifier}")
         raise
+
+
+def split_bullet_items(section: str, split_pattern: str) -> list[str]:
+    """Split a bulleted model output section into a list of non-empty stripped items.
+
+    Args:
+        section: Raw text section containing bulleted items.
+        split_pattern: Regex pattern separating individual bullet items.
+
+    Returns:
+        List of cleaned item strings with empty entries removed.
+    """
+    return [
+        item.strip()
+        for item in re.split(split_pattern, section.strip())
+        if item.strip()
+    ]
+
+
+def find_sentence_pos(text: str, sentence: str, start: int = 0) -> int:
+    """Locate a sentence in text, falling back to whitespace-normalized matching.
+
+    Args:
+        text: Full transcript text to search.
+        sentence: Anchor sentence to locate.
+        start: Character offset to begin searching from.
+
+    Returns:
+        Starting character index of the match, or -1 if not found.
+    """
+    pos = text.find(sentence, start)
+    if pos != -1:
+        return pos
+
+    pos = text.find(sentence)
+    if pos != -1:
+        return pos
+
+    tokens = sentence.strip().split()
+    if not tokens:
+        return -1
+
+    pattern = re.compile(r"\s+".join(re.escape(tok) for tok in tokens))
+    match = pattern.search(text, start) or pattern.search(text)
+    return match.start() if match else -1
+

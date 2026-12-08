@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import re
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from .helpers import DLOG
+from .helpers import DLOG, find_sentence_pos, split_bullet_items
 from .model_client import ModelClient, load_model
 from .model_resource import ModelResult
 from .settings import PrjPaths, PrjPrompts
@@ -26,52 +25,6 @@ class TranscriptFormat(StrEnum):
     REFERENCE = "reference_format"
     HEADERS = "headers_format"
     LECTURE_NOTES = "lecture_notes_format"
-
-
-def _split_bullet_items(section: str, split_pattern: str) -> list[str]:
-    """Split a bulleted model output section into a list of non-empty stripped items.
-
-    Args:
-        section: Raw text section containing bulleted items.
-        split_pattern: Regex pattern separating individual bullet items.
-
-    Returns:
-        List of cleaned item strings with empty entries removed.
-    """
-    return [
-        item.strip()
-        for item in re.split(split_pattern, section.strip())
-        if item.strip()
-    ]
-
-
-def _find_sentence_pos(text: str, sentence: str, start: int = 0) -> int:
-    """Locate a sentence in text, falling back to whitespace-normalized matching.
-
-    Args:
-        text: Full transcript text to search.
-        sentence: Anchor sentence to locate.
-        start: Character offset to begin searching from.
-
-    Returns:
-        Starting character index of the match, or -1 if not found.
-    """
-    pos = text.find(sentence, start)
-    if pos != -1:
-        return pos
-
-    pos = text.find(sentence)
-    if pos != -1:
-        return pos
-
-    tokens = sentence.strip().split()
-    if not tokens:
-        return -1
-
-    pattern = re.compile(r"\s+".join(re.escape(tok) for tok in tokens))
-    match = pattern.search(text, start) or pattern.search(text)
-    return match.start() if match else -1
-
 
 @dataclass(frozen=True)
 class FormattedTranscript:
@@ -277,8 +230,8 @@ class FormattedTranscript:
                 f"got {len(sections)}."
             )
 
-        bubbles = _split_bullet_items(sections[0], spec.item_split_pattern)
-        sentences = _split_bullet_items(sections[1], spec.item_split_pattern)
+        bubbles = split_bullet_items(sections[0], spec.item_split_pattern)
+        sentences = split_bullet_items(sections[1], spec.item_split_pattern)
 
         if len(bubbles) != len(sentences):
             DLOG.warning(
@@ -289,7 +242,7 @@ class FormattedTranscript:
         new_text = current.text
         search_start = 0
         for bubble, sentence in zip(bubbles, sentences):
-            pos = _find_sentence_pos(new_text, sentence, start=search_start)
+            pos = find_sentence_pos(new_text, sentence, start=search_start)
             if pos == -1:
                 DLOG.warning(f"Anchor sentence not found; skipping thought bubble '{bubble}': {sentence!r}")
                 continue
