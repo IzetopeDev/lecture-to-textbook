@@ -11,6 +11,7 @@ from ltnapp.settings import PrjPaths
 
 def test_dlog_init_on_import_helpers():
     log_level = logging.DEBUG
+    console_level = logging.INFO
 
     assert DLOG.name == "LTNApp"
     assert DLOG.level == log_level
@@ -37,7 +38,7 @@ def test_dlog_init_on_import_helpers():
     assert stream_handler.stream is sys.stderr
     assert stream_handler.formatter is not None
     assert stream_handler.formatter._fmt == "%(asctime)s | %(levelname)s | %(message)s"
-    assert stream_handler.level == log_level
+    assert stream_handler.level == console_level
 
 
 def test_dlog_levels(capsys: pytest.CaptureFixture[str]):
@@ -65,4 +66,7 @@ def test_dlog_levels(capsys: pytest.CaptureFixture[str]):
             assert f"{level_str} | {log_message}" in log_content
 
         captured = capsys.readouterr()
-        assert log_message in captured.err
+        if _level_int >= logging.INFO:
+            assert log_message in captured.err
+        else:
+            assert log_message not in captured.err
