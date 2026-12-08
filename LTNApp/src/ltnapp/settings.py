@@ -35,11 +35,18 @@ class PrjPaths:
 
 @dataclass(frozen=True)
 class PrjModels:
-    """Default model identifiers for transcription, cleaning, and formatting stages."""
+    """Model identifiers grouped by purpose, with API (Gemini) and local (Ollama) variants."""
 
+    # Transcription (local Whisper)
     TRANSCRIPTION: str = "medium.en"
-    CLEAN_TRANSCRIPT: str = "gemini-3.1-flash-lite"
-    FORMAT_TRANSCRIPT: str = "gemini-3.1-flash-lite"
+
+    # Cleaning
+    CLEAN_TRANSCRIPT_API: str = "gemini-3.1-flash-lite"
+    CLEAN_TRANSCRIPT_LOCAL: str = "hf.co/unsloth/gemma-4-E4B-it-GGUF:UD-Q4_K_XL"
+
+    # Formatting
+    FORMAT_TRANSCRIPT_API: str = "gemini-3.1-flash-lite"
+    FORMAT_TRANSCRIPT_LOCAL: str = "hf.co/unsloth/gemma-4-E4B-it-GGUF:UD-Q4_K_XL"
 
 
 @dataclass(frozen=True)
@@ -54,7 +61,7 @@ class ModelDefaults:
     TOP_P: float = 0.95
     TOP_K: int = 64
     REPEAT_PENALTY: float = 1.0
-    ENABLE_THINKING: bool | Literal["low", "medium", "high"] = False
+    ENABLE_THINKING: bool | Literal["low", "medium", "high", "inline"] = "inline"
     PRESERVE_THINKING: bool = False
     SYSTEM_ROLE: Literal["system", "developer"] = "system"
     TOOLS: list[dict[str, Any]] | None = None
@@ -88,7 +95,7 @@ class LectureNotesPromptSpec:
 
 
 @dataclass(frozen=True)
-class Prompts:
+class PrjPrompts:
     """Prompt templates and formatting specifications across Whisper, cleaning, and formatting workflows."""
 
     WHISPER_INITIAL_PROMPT: str = "Please transcribe the audio accurately, omitting filler words such as um, uh, like, you know, and ah."
