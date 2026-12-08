@@ -27,6 +27,7 @@ def default_model() -> LocalModel:
     return LocalModel(verbose=True)
 
 
+@pytest.mark.heavy
 def test_default_model_init(caplog: pytest.LogCaptureFixture):
     with caplog.at_level(logging.DEBUG, logger="LTNApp"), LocalModel(verbose=True) as model:
         assert model
@@ -50,6 +51,7 @@ def test_default_model_init(caplog: pytest.LogCaptureFixture):
         caplog.clear()
 
 
+@pytest.mark.heavy
 def test_default_model_query(caplog: pytest.LogCaptureFixture, default_model: LocalModel):
     with caplog.at_level(logging.DEBUG, logger="LTNApp"):
         result = default_model.query(
@@ -70,6 +72,7 @@ def test_default_model_query(caplog: pytest.LogCaptureFixture, default_model: Lo
         assert f"Unloaded Ollama model '{default_model.model_name}' from memory." in caplog.text
 
 
+@pytest.mark.heavy
 def test_default_model_unload(caplog: pytest.LogCaptureFixture, default_model: LocalModel):
     with caplog.at_level(logging.DEBUG, logger="LTNApp"):
         default_model.query("Reply with 'ok'.", max_output_tokens=8)

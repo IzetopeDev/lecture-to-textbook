@@ -43,6 +43,9 @@ known-first-party = ["ltnapp"]
 [tool.pytest.ini_options]
 testpaths = ["LTNApp/tests"]
 pythonpath = ["LTNApp/src"]
+markers = [
+    "heavy: tests that load AI models or require external AI services (Ollama, Whisper)",
+]
 # Suppress Python 3.15 deprecation warning originating inside the third-party
 # `google-genai` SDK (`google/genai/types.py` still references `typing._UnionGenericAlias`,
 # which is unified with `types.UnionType` in Python 3.14+ and slated for removal in 3.17).

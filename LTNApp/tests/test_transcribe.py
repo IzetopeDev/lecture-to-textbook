@@ -196,7 +196,7 @@ def test_batch_transcribe_integration(tmp_path: Path):
 
 # Full tests
 
-"""
+@pytest.mark.heavy
 def test_transcribe_sample_lecture(capsys: pytest.CaptureFixture[str], sources_dir: Path):
     path_audio_file = sources_dir / "1 of 20 Marketing Basics Myles Bassell.mp3"
     path_output = PrjPaths.TMP_TRANSCRIPT_CHUNKS
@@ -219,4 +219,3 @@ def test_transcribe_sample_lecture(capsys: pytest.CaptureFixture[str], sources_d
 
     captured = capsys.readouterr()
     assert captured.out.strip() == result_text.strip()
-"""
