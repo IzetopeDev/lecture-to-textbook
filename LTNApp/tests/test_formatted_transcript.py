@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import TypedDict
+from typing import TypedDict, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -79,6 +79,41 @@ def test_transcript_file_save(
     saved_path = transcript.save(tmp_output_path)
     assert saved_path == tmp_output_path
     assert tmp_output_path.read_text(encoding="utf-8") == test_transcript_file["text"]
+
+
+def test_transcript_save_all_formats(
+    test_transcript_file: TranscriptFile,
+    mock_model_client: ModelClient,
+    tmp_path: Path,
+):
+    save_dir = tmp_path / "formats"
+    mock = cast(MagicMock, mock_model_client)
+    mock.query.return_value = ModelResult(text="", raw={"text": ""})
+
+    transcript = FormattedTranscript.from_file(
+        test_transcript_file["path"],
+        mock_model_client,
+        save_all_formats=True,
+        save_dir=save_dir,
+    )
+
+    obsidian = transcript.obsidian_format()
+
+    assert obsidian.save_all_formats is True
+    assert obsidian.save_dir == save_dir
+
+    folders = list(save_dir.iterdir())
+    assert len(folders) == 1
+    assert folders[0].is_dir()
+
+    files = list(folders[0].iterdir())
+    assert len(files) == 2
+    assert all(file.is_file() for file in files)
+    assert all(file.read_text(encoding="utf-8") == "" for file in files)
+    assert {file.name for file in files} == {
+        "readable_format-1.txt",
+        "obsidian_format-2.txt",
+    }
 
 
 @pytest.mark.heavy
