@@ -106,14 +106,24 @@ class ModelPrompt:
         self,
         model_name: str,
         options: dict[str, Any] | None = None,
+        *,
+        stream: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        """JSON-serializable Ollama ``chat`` request payload."""
+        """JSON-serializable Ollama ``chat`` request payload.
+
+        Args:
+            model_name: Ollama model tag/name to invoke.
+            options: Ollama runtime ``options`` (``num_ctx``, ``temperature``, etc.).
+            stream: Whether Ollama should stream the response chunk by chunk.
+            **kwargs: Additional ``chat`` fields merged last (``think``, ``tools``,
+                ``keep_alive``, ``format``, etc.).
+        """
         return self._merge(
             {
                 "model": model_name,
                 "messages": self._build_messages(),
-                "stream": False,
+                "stream": stream,
                 "options": options or {},
             },
             kwargs,
