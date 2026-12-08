@@ -81,6 +81,7 @@ def test_transcript_file_save(
     assert tmp_output_path.read_text(encoding="utf-8") == test_transcript_file["text"]
 
 
+@pytest.mark.heavy
 def test_transcript_format_readable(
     test_transcript_file: TranscriptFile,
     gemma4_local_model: ModelClient,
