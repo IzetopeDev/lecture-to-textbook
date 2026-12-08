@@ -39,6 +39,8 @@ class FormattedTranscript:
         formats: Ordered tuple of formatting stages already applied.
         model_results: Optional history of raw ModelResult objects when keep_results is True.
         keep_results: Whether to retain raw model results in memory across transforms.
+        save_all_formats: Whether to write each newly formatted stage to disk automatically.
+        save_dir: Directory for automatic stage saves; defaults to ``PrjPaths.LOGS / "Format"``.
     """
 
     path: Path
@@ -47,21 +49,23 @@ class FormattedTranscript:
     formats: tuple[TranscriptFormat, ...] = ()
     model_results: tuple[ModelResult, ...] = ()
     keep_results: bool = False
+    save_all_formats: bool = False
+    save_dir: Path = PrjPaths.LOGS / "Format"
 
     @classmethod
     def from_file(
         cls,
         path: Path,
         model: ModelClient,
-        *,
-        keep_results: bool = False,
+        **kwargs: Any,
     ) -> FormattedTranscript:
         """Load a raw Transcript from path.
 
         Args:
             path: Path to the UTF-8 transcript file.
             model: LLM backend to attach to the transcript.
-            keep_results: Whether to retain raw model responses across transforms.
+            **kwargs: Optional ``FormattedTranscript`` fields (e.g. ``formats``,
+                ``model_results``, ``keep_results``, ``save_all_formats``, ``save_dir``).
 
         Returns:
             New Transcript instance initialized with the file contents.
@@ -75,7 +79,7 @@ class FormattedTranscript:
 
         text = path.read_text(encoding="utf-8")
 
-        return cls(path=path, text=text, model=model, keep_results=keep_results)
+        return cls(path=path, text=text, model=model, **kwargs)
 
     def save(self, output_path: Path) -> Path:
         """Write the current transcript text to a UTF-8 file.
@@ -110,14 +114,35 @@ class FormattedTranscript:
             New Transcript instance with updated text and metadata.
         """
         next_results = (*self.model_results, result) if self.keep_results else self.model_results
-        return FormattedTranscript(
+        next_transcript = FormattedTranscript(
             path=self.path,
             text=text,
             model=self.model,
             formats=(*self.formats, fmt),
             model_results=next_results,
             keep_results=self.keep_results,
+            save_all_formats=self.save_all_formats,
+            save_dir=self.save_dir,
         )
+
+        if next_transcript.save_all_formats:
+            next_transcript.save(next_transcript._format_output_path(fmt))
+
+        return next_transcript
+
+    def _format_output_path(self, fmt: TranscriptFormat) -> Path:
+        """Build the automatic save path for a completed formatting stage.
+
+        Args:
+            fmt: Formatting stage that was just applied.
+
+        Returns:
+            Path under ``save_dir/<source stem>`` encoding the format name and its
+            position in the formatting chain.
+        """
+        output_dir = self.save_dir / self.path.stem
+        step = len(self.formats)
+        return output_dir / f"{fmt.value}-{step}.txt"
 
     def _query_transform(
         self,
