@@ -153,12 +153,19 @@ Submodule-only workflows:
 Pytest is configured in `pyproject.toml` (`testpaths = ["LTNApp/tests"]`, `pythonpath = ["LTNApp/src"]`).
 
 ```bash
-# Run the full test suite (includes live Ollama / Whisper tests)
+# Run the full test suite (includes heavy AI tests)
 pytest -v
+
+# Skip tests that load AI models or require Ollama/Whisper
+pytest -v -m "not heavy"
+
+# Run only the heavy AI tests
+pytest -v -m heavy
 
 # Syntax / bytecode compilation check
 python -m compileall -f LTNApp
 ```
 
 - `LTNApp/tests/conftest.py` provides the `sources_dir` fixture pointing to `LTNApp/tests/sources/`.
-- Note that `test_local_model.py` and `test_transcript_format_readable` require a running Ollama server, and `test_split_audio.py` requires `ffmpeg` on `PATH`.
+- Tests marked `heavy` load AI models or require external AI services: `test_local_model.py`, `test_transcript_format_readable`, and `test_load_whisper_invalid_model`.
+- `test_local_model.py` and `test_transcript_format_readable` require a running Ollama server, and `test_split_audio.py` requires `ffmpeg` on `PATH`.
