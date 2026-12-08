@@ -81,7 +81,7 @@ graph TD
 
 ### End-to-End Workflows
 
-1. **Audio Splitting (optional helper):** `split_audio()` probes audio duration/codec via `ffmpeg.probe`, clears `PrjPaths.TMP_AUDIO_CHUNKS`, and writes fixed-length segments (`chunk0.<codec>`, `chunk1.<codec>`, ...).
+1. **Audio Splitting (optional helper):** `split_audio()` probes audio duration/codec via `ffmpeg.probe`, clears the destination directory (`path_output`, default `PrjPaths.TMP_AUDIO_CHUNKS`), and writes fixed-length segments (`chunk0.<codec>`, `chunk1.<codec>`, ...).
 2. **Speech-to-Text (`ltn-transcribe`):** `batch_transcribe()` loads the Whisper model (`PrjModels.TRANSCRIPTION`, default `medium.en`) once and transcribes every file in `input-output/audio files/` to `input-output/transcripts/<stem>.txt`.
 3. **Chunk Cleaning (`ltn-clean`):** `clean_transcript` reads sorted chunk files from `input-output/chunks/`, prompts Gemini concurrently (`PrjModels.CLEAN_TRANSCRIPT_API`), and writes cleaned files to `input-output/outputs/`.
 4. **Structured Note Formatting (`ltn-format`):** `formatted_transcript.main()` loads a raw transcript, runs `readable_format()` once, and branches it into two saved Markdown artifacts in `input-output/outputs/`:

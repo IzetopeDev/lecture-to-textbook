@@ -143,7 +143,7 @@ def split_audio(
         clear_tmp(PrjPaths.TMP_AUDIO_CHUNKS)
 
         for i, start in enumerate(ranges):
-            output_file = PrjPaths.TMP_AUDIO_CHUNKS / f"chunk{i}.{ext}"
+            output_file = path_output / f"chunk{i}.{ext}"
             (
                 ffmpeg
                 .input(str(path_audio_file), ss=start, t=chunk_length * 60)  # NOTE: hardcoded conversion to minutes!
