@@ -55,7 +55,8 @@ def test_default_model_init(caplog: pytest.LogCaptureFixture):
 def test_default_model_query(caplog: pytest.LogCaptureFixture, default_model: LocalModel):
     with caplog.at_level(logging.DEBUG, logger="LTNApp"):
         result = default_model.query(
-            'return: "this is a successful query: " and add any greeting message of your choice with a joke'
+            'return: "this is a successful query: " and add any greeting message of your choice with a joke',
+            stream=True,
         )
 
         stripped_result = result["text"].strip().lower()
@@ -75,7 +76,7 @@ def test_default_model_query(caplog: pytest.LogCaptureFixture, default_model: Lo
 @pytest.mark.heavy
 def test_default_model_unload(caplog: pytest.LogCaptureFixture, default_model: LocalModel):
     with caplog.at_level(logging.DEBUG, logger="LTNApp"):
-        default_model.query("Reply with 'ok'.", max_output_tokens=8)
+        default_model.query("Reply with 'ok'.", max_output_tokens=8, stream=True)
 
         assert _is_model_loaded(default_model._client, default_model.model_name), (
             f"Expected '{default_model.model_name}' to be loaded in VRAM/RAM after query."

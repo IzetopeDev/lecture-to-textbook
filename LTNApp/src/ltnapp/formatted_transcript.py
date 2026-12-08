@@ -168,22 +168,28 @@ class FormattedTranscript:
         )
         return self._with_result(result["text"], result, fmt)
 
-    def _ensure_formats(self, *required: TranscriptFormat) -> FormattedTranscript:
+    def _ensure_formats(
+        self,
+        *required: TranscriptFormat,
+        **query_kwargs: Any,
+    ) -> FormattedTranscript:
         """Apply any missing prerequisite formats in the specified order.
 
         Args:
             *required: Ordered formatting stages that must be present before continuing.
+            **query_kwargs: Optional keyword overrides forwarded to each prerequisite
+                stage's ``model.query`` call.
 
         Returns:
             Current or newly transformed Transcript with all required formats applied.
         """
         current = self
         dispatch = {
-            TranscriptFormat.READABLE: lambda t: t.readable_format(),
-            TranscriptFormat.HEADERS: lambda t: t.headers_format(),
-            TranscriptFormat.OBSIDIAN: lambda t: t.obsidian_format(),
-            TranscriptFormat.REFERENCE: lambda t: t.reference_format(),
-            TranscriptFormat.LECTURE_NOTES: lambda t: t.lecture_notes_format(),
+            TranscriptFormat.READABLE: lambda t: t.readable_format(**query_kwargs),
+            TranscriptFormat.HEADERS: lambda t: t.headers_format(**query_kwargs),
+            TranscriptFormat.OBSIDIAN: lambda t: t.obsidian_format(**query_kwargs),
+            TranscriptFormat.REFERENCE: lambda t: t.reference_format(**query_kwargs),
+            TranscriptFormat.LECTURE_NOTES: lambda t: t.lecture_notes_format(**query_kwargs),
         }
         for fmt in required:
             if fmt not in current.formats:
@@ -216,7 +222,7 @@ class FormattedTranscript:
         Returns:
             New Transcript with TranscriptFormat.OBSIDIAN applied.
         """
-        current = self._ensure_formats(TranscriptFormat.READABLE)
+        current = self._ensure_formats(TranscriptFormat.READABLE, **query_kwargs)
         return current._query_transform(
             PrjPrompts.OBSIDIAN.prompt,
             TranscriptFormat.OBSIDIAN,
@@ -238,7 +244,7 @@ class FormattedTranscript:
         Raises:
             ValueError: If the model output does not contain the expected section separator.
         """
-        current = self._ensure_formats(TranscriptFormat.READABLE)
+        current = self._ensure_formats(TranscriptFormat.READABLE, **query_kwargs)
         spec = PrjPrompts.REFERENCE
 
         DLOG.info(f"Applying '{TranscriptFormat.REFERENCE}' to {current.path.name}...")
@@ -289,7 +295,7 @@ class FormattedTranscript:
         Returns:
             New Transcript with TranscriptFormat.HEADERS applied.
         """
-        current = self._ensure_formats(TranscriptFormat.READABLE)
+        current = self._ensure_formats(TranscriptFormat.READABLE, **query_kwargs)
         return current._query_transform(
             PrjPrompts.HEADERS.prompt,
             TranscriptFormat.HEADERS,
@@ -312,6 +318,7 @@ class FormattedTranscript:
             TranscriptFormat.READABLE,
             TranscriptFormat.HEADERS,
             TranscriptFormat.OBSIDIAN,
+            **query_kwargs,
         )
         spec = PrjPrompts.LECTURE_NOTES
 
