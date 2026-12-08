@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from types import TracebackType
 from typing import Any, Literal, Protocol, Self
 
@@ -285,6 +286,92 @@ class LocalModel:
     ) -> None:
         self.unload()
 
+    @staticmethod
+    def _extract_message(response: Any) -> tuple[str, str]:
+        """Return ``(content, thinking)`` from an Ollama response or stream chunk."""
+        message = getattr(response, "message", None)
+        if message is not None:
+            return (
+                getattr(message, "content", None) or "",
+                getattr(message, "thinking", None) or "",
+            )
+        if isinstance(response, dict):
+            msg_dict = response.get("message") or {}
+            return msg_dict.get("content") or "", msg_dict.get("thinking") or ""
+        return "", ""
+
+    def _stream_chat(
+        self,
+        request: dict[str, Any],
+        stream_interval: float,
+    ) -> tuple[str, str, Any]:
+        """Stream an Ollama chat request, echoing partial output to stdout.
+
+        Args:
+            request: Ollama ``chat`` payload with ``stream`` set to ``True``.
+            stream_interval: Minimum seconds between console updates.
+
+        Returns:
+            Tuple of ``(content, thinking, final_chunk)``.
+        """
+        content_parts: list[str] = []
+        thinking_parts: list[str] = []
+        pending: list[str] = []
+        final_chunk: Any = None
+        last_emit = time.monotonic()
+
+        print(f"\n--- {self.model_name} response ---", flush=True)
+        for chunk in self._client.chat(**request):
+            final_chunk = chunk
+            delta, think_delta = self._extract_message(chunk)
+
+            if think_delta:
+                thinking_parts.append(think_delta)
+            if delta:
+                content_parts.append(delta)
+                pending.append(delta)
+
+            now = time.monotonic()
+            if pending and now - last_emit >= stream_interval:
+                print("".join(pending), end="", flush=True)
+                pending.clear()
+                last_emit = now
+
+        if pending:
+            print("".join(pending), end="", flush=True)
+        print("\n--- end response ---", flush=True)
+
+        return "".join(content_parts), "".join(thinking_parts), final_chunk
+
+    def _run_chat(
+        self,
+        request: dict[str, Any],
+        *,
+        stream: bool,
+        stream_interval: float,
+    ) -> tuple[str, str, Any]:
+        """Execute an Ollama chat request, returning ``(content, thinking, raw)``."""
+        try:
+            if stream:
+                return self._stream_chat(request, stream_interval)
+                
+            response = self._client.chat(**request)
+            content, thinking = self._extract_message(response)
+            return content, thinking, response
+        except ollama.ResponseError as exc:
+            DLOG.error(
+                f"Ollama error for model '{self.model_name}' at '{self.host}' "
+                f"(status {exc.status_code}): {exc.error}. "
+                f"Ensure the model is pulled (`ollama pull {self.model_name}`)."
+            )
+            raise
+        except Exception as exc:
+            DLOG.error(
+                f"Failed to query Ollama at '{self.host}': {exc}. "
+                "Ensure the Ollama server is running (`ollama serve`)."
+            )
+            raise
+
     def query(
         self,
         prompt: str,
@@ -305,6 +392,8 @@ class LocalModel:
         keep_alive: float | str | None = None,
         format: str | dict[str, Any] | None = None,
         options: dict[str, Any] | None = None,
+        stream: bool = True,
+        stream_interval: float = 1.0,
         **kwargs: Any,
     ) -> ModelResult:
         """Query the configured Ollama model via ``ollama.Client.chat``.
@@ -334,20 +423,17 @@ class LocalModel:
             format: Optional Ollama structured output format (``"json"`` or JSON Schema dict).
             options: Optional dict of additional Ollama runtime options merged last
                 (e.g. ``min_p``, ``presence_penalty``, ``frequency_penalty``, ``num_gpu``).
+            stream: If True (default), stream tokens from Ollama and echo partial
+                output to stdout every ``stream_interval`` seconds.
+            stream_interval: Minimum seconds between console updates while streaming.
             **kwargs: Extra keyword arguments forwarded to ``ollama.Client.chat``.
-                ``stream=True`` is not supported.
 
         Returns:
             ModelResult containing the stripped response text and raw Ollama ChatResponse.
 
         Raises:
-            ValueError: If ``stream=True`` is passed.
             ollama.ResponseError: If Ollama returns an API error (e.g. model not pulled).
         """
-        if kwargs.get("stream"):
-            raise ValueError("Streaming is not supported by LocalModel.query().")
-        kwargs.pop("stream", None)
-
         eff_think = self._enable_thinking if enable_thinking is None else enable_thinking
         inline_think = eff_think == "inline"
         ollama_think = False if inline_think else eff_think
@@ -379,6 +465,7 @@ class LocalModel:
         request = model_prompt.ollama_request(
             self.model_name,
             resolved_options,
+            stream=stream,
             think=ollama_think,
             tools=tools,
             keep_alive=eff_keep_alive,
@@ -398,33 +485,11 @@ class LocalModel:
                 f"options={resolved_options}"
             )
 
-        try:
-            response = self._client.chat(**request)
-        except ollama.ResponseError as exc:
-            DLOG.error(
-                f"Ollama error for model '{self.model_name}' at '{self.host}' "
-                f"(status {exc.status_code}): {exc.error}. "
-                f"Ensure the model is pulled (`ollama pull {self.model_name}`)."
-            )
-            raise
-        except Exception as exc:
-            DLOG.error(
-                f"Failed to query Ollama at '{self.host}': {exc}. "
-                "Ensure the Ollama server is running (`ollama serve`)."
-            )
-            raise
-
-        message = getattr(response, "message", None)
-        if message is not None:
-            content = getattr(message, "content", None) or ""
-            thinking = getattr(message, "thinking", None) or ""
-        elif isinstance(response, dict):
-            msg_dict = response.get("message") or {}
-            content = msg_dict.get("content") or ""
-            thinking = msg_dict.get("thinking") or ""
-        else:
-            content = ""
-            thinking = ""
+        content, thinking, response = self._run_chat(
+            request,
+            stream=stream,
+            stream_interval=stream_interval,
+        )
 
         text = content.strip()
         if not text:
