@@ -191,9 +191,18 @@ class FormattedTranscript:
             TranscriptFormat.REFERENCE: lambda t: t.reference_format(**query_kwargs),
             TranscriptFormat.LECTURE_NOTES: lambda t: t.lecture_notes_format(**query_kwargs),
         }
+        required_names = [fmt.value for fmt in required]
+        applied_names = [fmt.value for fmt in self.formats]
+        DLOG.info(
+            f"Ensuring required formats for {self.path.name}: required={required_names}, "
+            f"already applied={applied_names or 'none'}"
+        )
         for fmt in required:
             if fmt not in current.formats:
+                DLOG.info(f"Applying required format '{fmt}' (required dependencies: {required_names})")
                 current = dispatch[fmt](current)
+            else:
+                DLOG.debug(f"Required format '{fmt}' already applied; skipping")
         return current
 
     def readable_format(self, **query_kwargs: Any) -> FormattedTranscript:
@@ -262,7 +271,7 @@ class FormattedTranscript:
             )
 
         bubbles = split_bullet_items(sections[0], spec.item_split_pattern)
-        sentences = split_bullet_items(sections[1], spec.item_split_pattern)
+        sentences = split_bullet_items("\n".join(sections[1:]), spec.item_split_pattern)
 
         if len(bubbles) != len(sentences):
             DLOG.warning(
@@ -272,6 +281,7 @@ class FormattedTranscript:
 
         new_text = current.text
         search_start = 0
+        inserted = 0
         for bubble, sentence in zip(bubbles, sentences):
             pos = find_sentence_pos(new_text, sentence, start=search_start)
             if pos == -1:
@@ -281,6 +291,13 @@ class FormattedTranscript:
             prefix = f"\n\n**{bubble}**\n"
             new_text = f"{new_text[:pos]}{prefix}{new_text[pos:]}"
             search_start = pos + len(prefix) + len(sentence)
+            inserted += 1
+
+        if inserted == 0:
+            DLOG.warning(
+                "Reference format inserted no thought bubbles; the model output did not "
+                "contain anchors that match the transcript."
+            )
 
         return current._with_result(new_text, result, TranscriptFormat.REFERENCE)
 
@@ -331,7 +348,7 @@ class FormattedTranscript:
 
         sections = result["text"].split(spec.section_separator)
         front_matter = sections[0].strip() if sections else ""
-        footnotes = sections[1].strip() if len(sections) > 1 else ""
+        footnotes = "\n".join(sections[1:]).strip() if len(sections) > 1 else ""
 
         if len(sections) < 2:
             DLOG.warning(
