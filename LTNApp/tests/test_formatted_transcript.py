@@ -172,6 +172,91 @@ def test_transcript_format_obsidian(
     contents = [file.read_text(encoding="utf-8") for file in saved_files]
     assert len(set(contents)) == len(contents)
 
-    assert output_path.exists()
-    assert output_file.read_text() == transcript.text
-    assert transcript.text != test_transcript_file["text"]
+
+@pytest.mark.heavy
+def test_transcript_format_reference(
+    test_transcript_file: TranscriptFile,
+    gemma4_local_model: ModelClient,
+):
+    assert isinstance(gemma4_local_model, LocalModel)
+
+    save_dir = TEST_RESULTS_DIR / TranscriptFormat.REFERENCE.value
+    transcript = FormattedTranscript.from_file(
+        test_transcript_file["path"],
+        gemma4_local_model,
+        save_all_formats=True,
+        save_dir=save_dir,
+    )
+
+    reference = transcript.reference_format(stream=True)
+
+    assert reference.formats == (
+        TranscriptFormat.READABLE,
+        TranscriptFormat.REFERENCE,
+    )
+    assert reference.text != test_transcript_file["text"]
+
+    saved_files = list((save_dir / test_transcript_file["path"].stem).iterdir())
+    assert len(saved_files) == 2
+    contents = [file.read_text(encoding="utf-8") for file in saved_files]
+    assert len(set(contents)) == len(contents)
+
+
+@pytest.mark.heavy
+def test_transcript_format_headers(
+    test_transcript_file: TranscriptFile,
+    gemma4_local_model: ModelClient,
+):
+    assert isinstance(gemma4_local_model, LocalModel)
+
+    save_dir = TEST_RESULTS_DIR / TranscriptFormat.HEADERS.value
+    transcript = FormattedTranscript.from_file(
+        test_transcript_file["path"],
+        gemma4_local_model,
+        save_all_formats=True,
+        save_dir=save_dir,
+    )
+
+    headers = transcript.headers_format(stream=True)
+
+    assert headers.formats == (
+        TranscriptFormat.READABLE,
+        TranscriptFormat.HEADERS,
+    )
+    assert headers.text != test_transcript_file["text"]
+
+    saved_files = list((save_dir / test_transcript_file["path"].stem).iterdir())
+    assert len(saved_files) == 2
+    contents = [file.read_text(encoding="utf-8") for file in saved_files]
+    assert len(set(contents)) == len(contents)
+
+
+@pytest.mark.heavy
+def test_transcript_format_lecture_notes(
+    test_transcript_file: TranscriptFile,
+    gemma4_local_model: ModelClient,
+):
+    assert isinstance(gemma4_local_model, LocalModel)
+
+    save_dir = TEST_RESULTS_DIR / TranscriptFormat.LECTURE_NOTES.value
+    transcript = FormattedTranscript.from_file(
+        test_transcript_file["path"],
+        gemma4_local_model,
+        save_all_formats=True,
+        save_dir=save_dir,
+    )
+
+    lecture_notes = transcript.lecture_notes_format(stream=True)
+
+    assert lecture_notes.formats == (
+        TranscriptFormat.READABLE,
+        TranscriptFormat.HEADERS,
+        TranscriptFormat.OBSIDIAN,
+        TranscriptFormat.LECTURE_NOTES,
+    )
+    assert lecture_notes.text != test_transcript_file["text"]
+
+    saved_files = list((save_dir / test_transcript_file["path"].stem).iterdir())
+    assert len(saved_files) == 4
+    contents = [file.read_text(encoding="utf-8") for file in saved_files]
+    assert len(set(contents)) == len(contents)
