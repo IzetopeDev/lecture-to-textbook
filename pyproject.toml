@@ -29,20 +29,20 @@ ltn-format = "ltnapp.formatted_transcript:main"
 ltn-clean = "ltnapp.clean_transcript:cli"
 
 [tool.setuptools.packages.find]
-where = ["LTNApp/src"]
+where = ["src"]
 
 [tool.setuptools.package-data]
 ltnapp = ["py.typed"]
 
 [tool.ruff]
-src = ["LTNApp/src"]
+src = ["src"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["ltnapp"]
 
 [tool.pytest.ini_options]
-testpaths = ["LTNApp/tests"]
-pythonpath = ["LTNApp/src"]
+testpaths = ["tests"]
+pythonpath = ["src"]
 markers = [
     "heavy: tests that load AI models or require external AI services (Ollama, Whisper)",
 ]

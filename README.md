@@ -15,43 +15,42 @@ Most AI note-taking tools try to summarize lectures into bullet points, which st
 
 ### Project & Package Structure
 
-LTNApp (`ltnapp`) is organized as a standard `src`-layout Python package configured via `pyproject.toml`. Keeping source code under `LTNApp/src/ltnapp/` separates importable package code from the repository root, prevents test directories (such as `LTNApp/tests/helpers/`) from shadowing package modules, and ensures tests always run against the installed package.
+LTNApp (`ltnapp`) is organized as a standard `src`-layout Python package configured via `pyproject.toml`. Keeping source code under `src/ltnapp/` separates importable package code from the repository root, prevents test directories (such as `tests/helpers/`) from shadowing package modules, and ensures tests always run against the installed package.
 
 ```text
 root
-├── pyproject.toml                       # Build backend, dependencies, CLI scripts, pytest & ruff config
-├── pyrightconfig.json                   # Type-checker configuration (extraPaths -> LTNApp/src)
-├── requirements.txt                     # Frozen environment snapshot
-├── .env                                 # Local secrets (e.g. GEMINI_API_KEY)
-├── input-output/                        # Runtime I/O directories (git-ignored)
-│   ├── audio files/                     # Input recordings for batch transcription
-│   ├── chunks/                          # Transcript chunks for async cleaning
-│   ├── transcripts/                     # Raw Whisper transcripts
-│   └── outputs/                         # Cleaned transcripts & formatted Markdown notes
-├── logs/                                # Application logs (debug.log, git-ignored)
-├── tmp/                                 # Scratch files & audio/transcript chunks (git-ignored)
-└── LTNApp/
-    ├── src/
-    │   └── ltnapp/                      # Installable Python package (PEP 561 typed)
-    │       ├── __init__.py              # Public API re-exports & __version__
-    │       ├── py.typed                 # Marker indicating inline type annotations
-    │       ├── settings.py              # Paths, environment vars, model defaults, and prompts
-    │       ├── helpers.py               # Shared logger (DLOG) and file/FFmpeg utilities
-    │       ├── model_client.py          # ModelClient protocol + GeminiModel & LocalModel backends
-    │       ├── formatted_transcript.py  # Immutable multi-stage Markdown formatting pipeline
-    │       ├── transcribe.py            # Whisper single-file & batch transcription workflow
-    │       └── clean_transcript.py      # Async Gemini chunk-cleaning workflow
-    └── tests/
-        ├── conftest.py                  # Shared fixtures (session-scoped `sources_dir`)
-        ├── test_formatted_transcript.py # FormattedTranscript unit & local-model tests
-        ├── test_local_model.py          # Ollama LocalModel initialization, query, and unload tests
-        ├── test_transcribe.py           # Whisper transcription, fallback, and batch tests
-        ├── helpers/                     # Unit tests for ltnapp.helpers
-        │   ├── test_clear_tmp.py
-        │   ├── test_logger.py
-        │   ├── test_split_audio.py
-        │   └── test_write_to_file.py
-        └── sources/                     # Sample audio and transcript fixtures
+├── pyproject.toml                    # Build backend, dependencies, CLI scripts, pytest & ruff config
+├── pyrightconfig.json                # Type-checker configuration (extraPaths -> src)
+├── requirements.txt                  # Frozen environment snapshot
+├── .env                              # Local secrets (e.g. GEMINI_API_KEY)
+├── input-output/                     # Runtime I/O directories (git-ignored)
+│   ├── audio files/                  # Input recordings for batch transcription
+│   ├── chunks/                       # Transcript chunks for async cleaning
+│   ├── transcripts/                  # Raw Whisper transcripts
+│   └── outputs/                      # Cleaned transcripts & formatted Markdown notes
+├── logs/                             # Application logs (debug.log, git-ignored)
+├── tmp/                              # Scratch files & audio/transcript chunks (git-ignored)
+├── src/
+│   └── ltnapp/                       # Installable Python package (PEP 561 typed)
+│       ├── __init__.py               # Public API re-exports & __version__
+│       ├── py.typed                  # Marker indicating inline type annotations
+│       ├── settings.py               # Paths, environment vars, model defaults, and prompts
+│       ├── helpers.py                # Shared logger (DLOG) and file/FFmpeg utilities
+│       ├── model_client.py           # ModelClient protocol + GeminiModel & LocalModel backends
+│       ├── formatted_transcript.py   # Immutable multi-stage Markdown formatting pipeline
+│       ├── transcribe.py             # Whisper single-file & batch transcription workflow
+│       └── clean_transcript.py       # Async Gemini chunk-cleaning workflow
+└── tests/
+    ├── conftest.py                   # Shared fixtures (session-scoped `sources_dir`)
+    ├── test_formatted_transcript.py  # FormattedTranscript unit & local-model tests
+    ├── test_local_model.py           # Ollama LocalModel initialization, query, and unload tests
+    ├── test_transcribe.py            # Whisper transcription, fallback, and batch tests
+    ├── helpers/                      # Unit tests for ltnapp.helpers
+    │   ├── test_clear_tmp.py
+    │   ├── test_logger.py
+    │   ├── test_split_audio.py
+    │   └── test_write_to_file.py
+    └── sources/                      # Sample audio and transcript fixtures
 ```
 
 ### Architecture & Module Dependencies
@@ -93,7 +92,7 @@ graph TD
 - **Logger (`DLOG`):** Configured once on first import of `ltnapp.helpers` under logger name `"LTNApp"`.
   - **File handler:** Writes `DEBUG` and above to `logs/debug.log` (UTF-8, append mode).
   - **Console handler:** Streams `INFO` and above to `sys.stderr` dynamically (via `_ConsoleStreamHandler`) so test harnesses like `pytest`'s `capsys` and shell redirections work seamlessly.
-- **Working Directory Assumption:** Paths in `PrjPaths` are relative to the current working directory (`./input-output/...`, `./logs`, `./tmp`), so CLI commands and scripts should be run from the repository root (`AI testing ground/`).
+- **Working Directory Assumption:** Paths in `PrjPaths` are relative to the current working directory (`./input-output/...`, `./logs`, `./tmp`), so CLI commands and scripts should be run from the repository root (`LTNApp/`).
 
 ### Setup & Installation
 
@@ -104,7 +103,7 @@ graph TD
 - **Gemini API Key (for `GeminiModel` / `clean_transcript`):** Set `GEMINI_API_KEY` in `.env` at the project root.
 
 #### Editable Package Install
-From the project root (`AI testing ground/`):
+From the project root (`LTNApp/`):
 
 ```bash
 python -m pip install --no-build-isolation --no-deps -e .
@@ -150,7 +149,7 @@ Submodule-only workflows:
 
 ### Testing & Verification
 
-Pytest is configured in `pyproject.toml` (`testpaths = ["LTNApp/tests"]`, `pythonpath = ["LTNApp/src"]`).
+Pytest is configured in `pyproject.toml` (`testpaths = ["tests"]`, `pythonpath = ["src"]`).
 
 ```bash
 # Run the full test suite (includes heavy AI tests)
@@ -163,9 +162,9 @@ pytest -v -m "not heavy"
 pytest -v -m heavy
 
 # Syntax / bytecode compilation check
-python -m compileall -f LTNApp
+python -m compileall -f src tests
 ```
 
-- `LTNApp/tests/conftest.py` provides the `sources_dir` fixture pointing to `LTNApp/tests/sources/`.
+- `tests/conftest.py` provides the `sources_dir` fixture pointing to `tests/sources/`.
 - Tests marked `heavy` load AI models or require external AI services: `test_local_model.py`, `test_transcript_format_readable`, and `test_load_whisper_invalid_model`.
 - `test_local_model.py` and `test_transcript_format_readable` require a running Ollama server, and `test_split_audio.py` requires `ffmpeg` on `PATH`.
