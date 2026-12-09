@@ -65,7 +65,7 @@ def _load_whisper(
 def transcribe(
     model: whisper.model.Whisper | str,
     path_audio_file: Path,
-    path_output: Path | None = PrjPaths.TMP_TRANSCRIPT_CHUNKS,
+    path_output: Path | None = None,
 ) -> dict[str, dict[str, Any] | Path]:
     """Transcribe a single audio file with Whisper and save the raw transcript.
 
@@ -76,9 +76,9 @@ def transcribe(
         model: Loaded ``Whisper`` model instance or model name string (e.g.,
             ``"medium.en"``) to load automatically.
         path_audio_file: Path to the source audio file.
-        path_output: Optional output directory flag; when ``None``, prints the
-            raw Whisper result dictionary to stdout. The saved transcript file is
-            written to ``PrjPaths.TRANSCRIPTS_RAW / f"{path_audio_file.stem}.txt"``.
+        path_output: Directory to save the transcript file. Defaults to
+            ``PrjPaths.TRANSCRIPTS_RAW`` when ``None``. The transcript text is
+            also printed to stdout.
 
     Returns:
         Dictionary with ``"result"`` (raw Whisper transcription dict) and
@@ -116,17 +116,17 @@ def transcribe(
     elapsed = time.perf_counter() - start_time
     DLOG.info(f"Transcription done in {elapsed:.2f}s for {path_audio_file.name}")
 
-    if path_output is None:
-        try:
-            print(result)
-        except BrokenPipeError:
-            DLOG.warning("Output pipe closed while printing transcript.")
-
-    PrjPaths.TRANSCRIPTS_RAW.mkdir(parents=True, exist_ok=True)
-    output_file = PrjPaths.TRANSCRIPTS_RAW / f"{path_audio_file.stem}.txt"
+    output_dir = path_output if path_output is not None else PrjPaths.TRANSCRIPTS_RAW
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_file = output_dir / f"{path_audio_file.stem}.txt"
     with open(output_file, "w", encoding="utf-8") as f:
         f.write(str(result["text"]))
     DLOG.info(f"Transcript successfully saved to {output_file}")
+
+    try:
+        print(result["text"])
+    except BrokenPipeError:
+        DLOG.warning("Output pipe closed while printing transcript.")
 
     # TODO: change this into a typed dict
     return {
