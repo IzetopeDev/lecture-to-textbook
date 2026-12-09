@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ltnapp.formatted_transcript import FormattedTranscript
+from ltnapp.formatted_transcript import FormattedTranscript, TranscriptFormat
 from ltnapp.model_client import LocalModel, ModelClient
 from ltnapp.model_resource import ModelResult
 from ltnapp.settings import PrjPaths
@@ -13,6 +13,9 @@ from ltnapp.settings import PrjPaths
 class TranscriptFile(TypedDict):
     path: Path
     text: str
+
+
+TEST_RESULTS_DIR = PrjPaths.TMP / "test_results"
 
 
 @pytest.fixture
@@ -32,7 +35,7 @@ def mock_model_client() -> ModelClient:
 
 @pytest.fixture
 def test_transcript_file(sources_dir: Path) -> TranscriptFile:
-    path = sources_dir / "test_audio_split_script.txt"
+    path = sources_dir / "1 of 20 Marketing Basics Myles Bassell API Transcript first 10 min.txt"
     text = path.read_text()
 
     return TranscriptFile(
@@ -97,7 +100,7 @@ def test_transcript_save_all_formats(
         save_dir=save_dir,
     )
 
-    obsidian = transcript.obsidian_format()
+    obsidian = transcript.obsidian_format(stream=True)
 
     assert obsidian.save_all_formats is True
     assert obsidian.save_dir == save_dir
@@ -121,20 +124,53 @@ def test_transcript_format_readable(
     test_transcript_file: TranscriptFile,
     gemma4_local_model: ModelClient,
 ):
+    assert isinstance(gemma4_local_model, LocalModel)
+
+    save_dir = TEST_RESULTS_DIR / TranscriptFormat.READABLE.value
     transcript = FormattedTranscript.from_file(
         test_transcript_file["path"],
         gemma4_local_model,
-        keep_results=True,
+        save_all_formats=True,
+        save_dir=save_dir,
     )
 
+    readable = transcript.readable_format(stream=True)
+
+    assert readable.formats == (TranscriptFormat.READABLE,)
+    assert readable.text != test_transcript_file["text"]
+
+    saved_files = list((save_dir / test_transcript_file["path"].stem).iterdir())
+    assert len(saved_files) == 1
+    assert saved_files[0].read_text(encoding="utf-8") == readable.text
+
+
+@pytest.mark.heavy
+def test_transcript_format_obsidian(
+    test_transcript_file: TranscriptFile,
+    gemma4_local_model: ModelClient,
+):
     assert isinstance(gemma4_local_model, LocalModel)
 
-    output_path = PrjPaths.TMP / "test_results"
-    output_path.mkdir(parents=True, exist_ok=True)
-    output_file = output_path / test_transcript_file["path"].name
+    save_dir = TEST_RESULTS_DIR / TranscriptFormat.OBSIDIAN.value
+    transcript = FormattedTranscript.from_file(
+        test_transcript_file["path"],
+        gemma4_local_model,
+        save_all_formats=True,
+        save_dir=save_dir,
+    )
 
-    transcript.readable_format()
-    transcript.save(output_file)
+    obsidian = transcript.obsidian_format(stream=True)
+    assert obsidian.formats == (
+        TranscriptFormat.READABLE,
+        TranscriptFormat.OBSIDIAN,
+    )
+    assert obsidian.text != test_transcript_file["text"]
+    
+    saved_files = list((save_dir / test_transcript_file["path"].stem).iterdir())
+    assert len(saved_files) == 2
+    
+    contents = [file.read_text(encoding="utf-8") for file in saved_files]
+    assert len(set(contents)) == len(contents)
 
     assert output_path.exists()
     assert output_file.read_text() == transcript.text
