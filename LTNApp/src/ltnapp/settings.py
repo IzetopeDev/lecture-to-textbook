@@ -159,21 +159,35 @@ Transcript:
 
     REFERENCE: ReferencePromptSpec = ReferencePromptSpec(
         prompt="""\
-Task: Identify each major topic shift in the transcript and pair a concise thought-bubble title (3-7 words) with the exact opening sentence where that topic begins.
+Task: Split the transcript into its major topics. For each topic, give a short title and the exact opening words of the sentence where that topic begins.
+
+Output exactly two bullet lists separated by one line containing &--new-section--&.
+
+List 1 - topic titles (3-7 words each, no trailing punctuation):
+- <title 1>
+- <title 2>
+
+&--new-section--&
+
+List 2 - opening words copied from the transcript (5-12 words each):
+- <opening words of the sentence where topic 1 begins>
+- <opening words of the sentence where topic 2 begins>
 
 Rules:
-- Output EXACTLY two `- ` bullet lists separated by a single line containing `&--new-section--&` (plain text, no backticks).
-- List 1: plain-text thought-bubble titles (no bold, numbering, or punctuation at the end).
-- List 2: exact verbatim anchor sentences copied character-for-character from the transcript (no quotes, no ellipses, no edits, no Markdown).
-- Both lists MUST have the exact same number of items in matching chronological order from start to end.
-- Do NOT add section headings, labels, blank explanations, or extra text anywhere.
+- List 1 and List 2 must have the same number of items, in the same order.
+- List 2 items must be copied word-for-word from the transcript. Do NOT write titles, paraphrases, or summaries in List 2.
+- Use exactly one &--new-section--& line. Do not add more separators.
+- Output only the two lists. No headings, labels, or extra text.
 
-Format:
-- Topic title 1
-- Topic title 2
+Example:
+Transcript: "Today we cover two ideas. First, supply and demand. Buyers want low prices. Second, elasticity. Elasticity measures how demand changes."
+
+Output:
+- Supply and Demand
+- Elasticity
 &--new-section--&
-- Exact verbatim sentence from the transcript starting topic 1.
-- Exact verbatim sentence from the transcript starting topic 2.
+- First, supply and demand.
+- Second, elasticity.
 
 Transcript:
 """,
